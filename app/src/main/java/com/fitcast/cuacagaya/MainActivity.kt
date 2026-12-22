@@ -57,7 +57,8 @@ class MainActivity : ComponentActivity() {
                     container.weatherRepository,
                     container.wardrobeRepository,
                     container.userPreferences,
-                    container.recommendationEngine
+                    container.recommendationEngine,
+                    container.imageProcessor
                 ) as T
             }
         })[HomeViewModel::class.java]

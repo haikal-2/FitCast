@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,9 +35,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CenterFocusWeak
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Checkroom
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -83,17 +86,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.fitcast.cuacagaya.R
 import com.fitcast.cuacagaya.data.local.entity.WardrobeCategory
 import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
-import com.fitcast.cuacagaya.ui.components.FitCastChip
+import com.fitcast.cuacagaya.data.local.entity.WarmthLevel
 import com.fitcast.cuacagaya.ui.components.FitCastOfflineBanner
 import com.fitcast.cuacagaya.ui.components.FitCastPrimaryButton
 import com.fitcast.cuacagaya.ui.components.FitCastTopBar
@@ -110,10 +117,12 @@ import com.fitcast.cuacagaya.ui.theme.ObsidianDark
 import com.fitcast.cuacagaya.ui.theme.PlusJakartaSans
 import com.fitcast.cuacagaya.ui.theme.PureWhite
 import com.fitcast.cuacagaya.ui.theme.VoltLime
+import java.io.File
 
 private val StudioPanelDark = Color(0xFF141A18)
-private val StudioCanvasTop = Color(0xFF566064)
-private val StudioCanvasBottom = Color(0xFF8C9497)
+private val StudioConcreteTop = Color(0xFF566064)
+private val StudioConcreteMid = Color(0xFF6F797D)
+private val StudioConcreteBottom = Color(0xFF939B9E)
 
 @Composable
 fun StudioScreen(
@@ -184,6 +193,10 @@ fun StudioScreen(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             viewModel.toggleFavoriteOutfit()
         },
+        onGenerateAiLookbook = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            viewModel.generateAiStudioLookbook()
+        },
         onQuickSwapItem = { item ->
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             viewModel.selectItemForOutfit(item)
@@ -251,6 +264,7 @@ internal fun StudioScreenContent(
     onShuffleClick: () -> Unit,
     onToggleLock: (String, WardrobeItemEntity?) -> Unit,
     onToggleFavorite: () -> Unit,
+    onGenerateAiLookbook: () -> Unit = {},
     onQuickSwapItem: (WardrobeItemEntity) -> Unit,
     onWearOutfit: () -> Unit,
     onSeeAllWardrobe: () -> Unit
@@ -288,23 +302,24 @@ internal fun StudioScreenContent(
         else -> "Harmoni warna & kenyamanan aktivitas harian"
     }
 
-    val displayedItems = remember(rec, state.wardrobeItems) {
-        val fromRec = listOfNotNull(rec?.outer, rec?.top, rec?.bottom, rec?.shoes)
-        if (fromRec.isNotEmpty()) fromRec else state.wardrobeItems.filter { it.isClean }.take(4)
+    val cleanWardrobe = remember(state.wardrobeItems) { state.wardrobeItems.filter { it.isClean } }
+    val outerItem = rec?.outer ?: cleanWardrobe.firstOrNull { it.category == WardrobeCategory.OUTER }
+    val topItem = rec?.top ?: cleanWardrobe.firstOrNull { it.category == WardrobeCategory.TOP }
+    val bottomItem = rec?.bottom ?: cleanWardrobe.firstOrNull { it.category == WardrobeCategory.BOTTOM }
+    val shoesItem = rec?.shoes ?: cleanWardrobe.firstOrNull { it.category == WardrobeCategory.SHOES }
+
+    val displayedItems = remember(outerItem, topItem, bottomItem, shoesItem, cleanWardrobe) {
+        listOfNotNull(outerItem, topItem, bottomItem, shoesItem).ifEmpty { cleanWardrobe.take(4) }
     }
     val paletteItems = remember(displayedItems) {
         displayedItems.distinctBy { it.colorHex.uppercase() }
     }
-    val cleanItemsForSlot = remember(state.wardrobeItems, state.selectedStudioSlot) {
-        val bySlot = state.wardrobeItems.filter { it.isClean && it.category == state.selectedStudioSlot }
-        if (bySlot.isNotEmpty()) bySlot else state.wardrobeItems.filter { it.isClean }
-    }
     val activeSlotItem = when (state.selectedStudioSlot) {
-        WardrobeCategory.TOP -> rec?.top
-        WardrobeCategory.BOTTOM -> rec?.bottom
-        WardrobeCategory.SHOES -> rec?.shoes
-        WardrobeCategory.OUTER -> rec?.outer
-        else -> rec?.top
+        WardrobeCategory.OUTER -> outerItem
+        WardrobeCategory.TOP -> topItem
+        WardrobeCategory.BOTTOM -> bottomItem
+        WardrobeCategory.SHOES -> shoesItem
+        else -> topItem ?: outerItem
     }
     val isActiveSlotLocked = state.lockedCategories.contains(state.selectedStudioSlot)
 
@@ -409,9 +424,7 @@ internal fun StudioScreenContent(
                 FitCastOfflineBanner(onRetry = onRetryWeather)
             }
 
-            // Editorial Preview Canvas (Radius 24dp)
-            // Empty state: Studio shadow silhouette in background + floating "Belum ada pakaian" popup.
-            // Populated state: Popup & shadow removed -> clean real outfit canvas + hotspots + right action dock.
+            // Editorial Concrete Studio Canvas (EXACT staggered layered flat-lay composition!)
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -419,27 +432,21 @@ internal fun StudioScreenContent(
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(360.dp)
+                    .height(430.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(StudioCanvasTop, Color(0xFF6B7478), StudioCanvasBottom)
-                            )
-                        )
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Concrete architectural studio wall backdrop matching the reference photo
+                    ConcreteStudioBackdrop(modifier = Modifier.fillMaxSize())
+
                     if (!hasClothes) {
-                        // Subtle shadow silhouette backdrop mimicking the studio layering composition
+                        // Subtle shadow silhouette behind the empty popup card
                         StudioEmptyShadowBackdrop(modifier = Modifier.fillMaxSize())
 
-                        // Dim overlay + Floating Empty Popup Card
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(Color.Black.copy(alpha = 0.42f))
-                                .padding(20.dp),
+                                .padding(22.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
@@ -492,95 +499,190 @@ internal fun StudioScreenContent(
                             }
                         }
                     } else {
-                        // Populated Real Outfit Preview Canvas (shadow & popup removed!)
+                        // Populated Studio: Empty shadow & popup completely removed!
+                        val lookbookFile = state.aiLookbookPath?.let(::File)?.takeIf { it.exists() }
                         AnimatedContent(
-                            targetState = state.shuffleNonce to displayedItems,
-                            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
-                            label = "studioEditorialCanvas",
+                            targetState = Triple(state.shuffleNonce, lookbookFile?.absolutePath, displayedItems),
+                            transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(150)) },
+                            label = "studioLookbookLayer",
                             modifier = Modifier.fillMaxSize()
-                        ) { (_, itemsOnCanvas) ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(start = 12.dp, end = 64.dp, top = 54.dp, bottom = 52.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                itemsOnCanvas.take(3).forEach { garment ->
-                                    val isLocked = state.lockedCategories.contains(garment.category)
-                                    val isSlotSelected = state.selectedStudioSlot == garment.category
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable(role = Role.Button) {
-                                                onSelectSlot(garment.category)
-                                                onToggleLock(garment.category, garment)
-                                            },
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
+                        ) { (_, aiPath, _) ->
+                            if (!aiPath.isNullOrBlank()) {
+                                // Seamless photorealistic Nano Banana AI Lookbook flat-lay
+                                AsyncImage(
+                                    model = File(aiPath),
+                                    contentDescription = "AI Lookbook Studio",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                // Exact staggered vertical layered flat-lay (NOT side-by-side!):
+                                // Outer + Top layered upper-center, Bottom angled below, Shoes bottom-right
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    // 1. Bottom garment (angled lower-center, just like the chino in the reference)
+                                    if (bottomItem != null) {
                                         Box(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(170.dp)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(PureWhite.copy(alpha = 0.10f))
-                                                .border(
-                                                    width = if (isLocked || isSlotSelected) 1.5.dp else 0.dp,
-                                                    color = if (isLocked) VoltLime else PureWhite.copy(alpha = 0.35f),
-                                                    shape = RoundedCornerShape(16.dp)
-                                                )
-                                                .padding(6.dp),
-                                            contentAlignment = Alignment.Center
+                                                .align(Alignment.BottomCenter)
+                                                .offset(x = 18.dp, y = (-34).dp)
+                                                .size(width = 195.dp, height = 180.dp)
+                                                .rotate(-12f)
                                         ) {
                                             GarmentVisualImage(
-                                                item = garment,
+                                                item = bottomItem,
                                                 contentScale = ContentScale.Fit,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
+                                    }
 
-                                        // Hotspot Pin Pill below garment
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = ObsidianDark.copy(alpha = 0.86f),
-                                            border = BorderStroke(
-                                                width = 1.dp,
-                                                color = if (isLocked) VoltLime else PureWhite.copy(alpha = 0.25f)
-                                            )
+                                    // 2. Shoes (tucked cleanly lower-right if present)
+                                    if (shoesItem != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .offset(x = (-58).dp, y = (-42).dp)
+                                                .size(width = 104.dp, height = 86.dp)
+                                                .rotate(-8f)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(7.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isLocked) VoltLime else PureWhite)
+                                            GarmentVisualImage(
+                                                item = shoesItem,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+
+                                    // 3. Outer jacket/hoodie (hero upper-center, angled slightly like reference)
+                                    if (outerItem != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .offset(x = (-8).dp, y = 42.dp)
+                                                .size(width = 250.dp, height = 215.dp)
+                                                .rotate(-5f)
+                                        ) {
+                                            GarmentVisualImage(
+                                                item = outerItem,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+
+                                    // 4. Inner Top shirt/tee (layered cleanly over center of Outer or hero upper-center)
+                                    if (topItem != null) {
+                                        val hasOuter = outerItem != null
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .offset(
+                                                    x = if (hasOuter) 6.dp else 0.dp,
+                                                    y = if (hasOuter) 104.dp else 52.dp
                                                 )
-                                                Text(
-                                                    text = garment.name,
-                                                    fontFamily = PlusJakartaSans,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                    color = PureWhite,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                .size(
+                                                    width = if (hasOuter) 142.dp else 230.dp,
+                                                    height = if (hasOuter) 136.dp else 205.dp
                                                 )
-                                            }
+                                                .rotate(if (hasOuter) -2f else -3f)
+                                        ) {
+                                            GarmentVisualImage(
+                                                item = topItem,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Right floating vertical dock (Lock, Shuffle, Favorite)
+                        // Subtle dark scrim only while Nano Banana AI Lookbook is rendering
+                        if (state.isGeneratingLookbook) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = ObsidianDark.copy(alpha = 0.92f),
+                                    border = BorderStroke(1.dp, VoltLime.copy(alpha = 0.5f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = VoltLime,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Nano Banana AI meracik lookbook…",
+                                            fontFamily = PlusJakartaSans,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = PureWhite
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Floating Editorial Hotspot Pin Labels (EXACTLY positioned like reference screenshot!)
+                        if (outerItem != null) {
+                            EditorialHotspotPin(
+                                item = outerItem,
+                                traitTag = if (outerItem.suitableForRain) "Anti-Air" else warmthTraitLabel(outerItem.warmthLevel),
+                                isSelectedOrLocked = state.lockedCategories.contains(WardrobeCategory.OUTER) ||
+                                    state.selectedStudioSlot == WardrobeCategory.OUTER,
+                                onClick = {
+                                    onSelectSlot(WardrobeCategory.OUTER)
+                                    onToggleLock(WardrobeCategory.OUTER, outerItem)
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(start = 16.dp, top = 84.dp, end = 66.dp)
+                            )
+                        }
+                        if (topItem != null) {
+                            EditorialHotspotPin(
+                                item = topItem,
+                                traitTag = warmthTraitLabel(topItem.warmthLevel),
+                                isSelectedOrLocked = state.lockedCategories.contains(WardrobeCategory.TOP) ||
+                                    state.selectedStudioSlot == WardrobeCategory.TOP,
+                                onClick = {
+                                    onSelectSlot(WardrobeCategory.TOP)
+                                    onToggleLock(WardrobeCategory.TOP, topItem)
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = 42.dp, bottom = 14.dp, end = 66.dp)
+                            )
+                        }
+                        if (bottomItem != null) {
+                            EditorialHotspotPin(
+                                item = bottomItem,
+                                traitTag = bottomItem.style.lowercase().replaceFirstChar { it.uppercase() },
+                                isSelectedOrLocked = state.lockedCategories.contains(WardrobeCategory.BOTTOM) ||
+                                    state.selectedStudioSlot == WardrobeCategory.BOTTOM,
+                                onClick = {
+                                    onSelectSlot(WardrobeCategory.BOTTOM)
+                                    onToggleLock(WardrobeCategory.BOTTOM, bottomItem)
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(start = 22.dp, bottom = 74.dp, end = 66.dp)
+                            )
+                        }
+
+                        // Right Floating Vertical Dock (Lock, Shuffle, Favorite, AI Studio Render)
                         Surface(
                             shape = CircleShape,
-                            color = ObsidianDark.copy(alpha = 0.78f),
+                            color = ObsidianDark.copy(alpha = 0.80f),
                             border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.14f)),
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
@@ -635,11 +737,23 @@ internal fun StudioScreenContent(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
+                                IconButton(
+                                    onClick = onGenerateAiLookbook,
+                                    enabled = !state.isGeneratingLookbook && displayedItems.isNotEmpty(),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = "Render AI Lookbook",
+                                        tint = if (state.aiLookbookPath != null) VoltLime else PureWhite,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Top-left white weather badge
+                    // Top-left white weather pill
                     Surface(
                         shape = CircleShape,
                         color = PureWhite.copy(alpha = 0.94f),
@@ -724,7 +838,7 @@ internal fun StudioScreenContent(
                 }
             }
 
-            // Bottom Dark Editorial Panel (#141A18, Radius 24dp)
+            // Bottom Dark Editorial Panel (#141A18, Radius 24dp) — EXACT match to reference!
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = StudioPanelDark,
@@ -735,7 +849,6 @@ internal fun StudioScreenContent(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Title + Pakai Volt Lime CTA
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -818,7 +931,7 @@ internal fun StudioScreenContent(
                         }
                     }
 
-                    // Quick Swap Section
+                    // Quick Swap Collection Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -847,30 +960,12 @@ internal fun StudioScreenContent(
                     }
 
                     if (hasClothes) {
-                        // Slot filter chips
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val slots = listOf(
-                                WardrobeCategory.TOP to R.string.category_top,
-                                WardrobeCategory.BOTTOM to R.string.category_bottom,
-                                WardrobeCategory.SHOES to R.string.category_shoes,
-                                WardrobeCategory.OUTER to R.string.category_outer
-                            )
-                            items(slots, key = { it.first }) { (catKey, labelRes) ->
-                                FitCastChip(
-                                    label = stringResource(labelRes),
-                                    selected = state.selectedStudioSlot == catKey,
-                                    onClick = { onSelectSlot(catKey) }
-                                )
-                            }
-                        }
-
-                        // Carousel thumbnails
                         val activeIds = displayedItems.map { it.id }.toSet()
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(vertical = 2.dp)
                         ) {
-                            items(cleanItemsForSlot, key = { it.id }) { item ->
+                            items(cleanWardrobe, key = { it.id }) { item ->
                                 val isSelected = item.id in activeIds
                                 StudioQuickSwapTile(
                                     item = item,
@@ -927,45 +1022,138 @@ internal fun StudioScreenContent(
     }
 }
 
-/**
- * Subtle studio silhouette shadow rendered behind the empty popup card
- * when the user hasn't added any clothes yet.
- */
+private fun warmthTraitLabel(warmthLevel: String): String = when (warmthLevel) {
+    WarmthLevel.LIGHT -> "Katun Ringan"
+    WarmthLevel.HEAVY -> "Tebal Hangat"
+    else -> "Nyaman Harian"
+}
+
+@Composable
+private fun EditorialHotspotPin(
+    item: WardrobeItemEntity,
+    traitTag: String,
+    isSelectedOrLocked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Circular target pin dot (Volt Lime glowing ring when active/locked, crisp white otherwise)
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(
+                    if (isSelectedOrLocked) VoltLime.copy(alpha = 0.35f)
+                    else PureWhite.copy(alpha = 0.25f)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelectedOrLocked) VoltLime else PureWhite),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(ObsidianDark)
+                )
+            }
+        }
+
+        // Dark frosted floating label pill
+        Surface(
+            shape = CircleShape,
+            color = ObsidianDark.copy(alpha = 0.82f),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isSelectedOrLocked) VoltLime.copy(alpha = 0.65f) else PureWhite.copy(alpha = 0.14f)
+            )
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = PureWhite, fontWeight = FontWeight.Bold)) {
+                        append(item.name)
+                    }
+                    withStyle(SpanStyle(color = if (isSelectedOrLocked) VoltLime else PureWhite.copy(alpha = 0.68f), fontWeight = FontWeight.Medium)) {
+                        append("  $traitTag")
+                    }
+                },
+                fontFamily = PlusJakartaSans,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConcreteStudioBackdrop(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(StudioConcreteTop, StudioConcreteMid, StudioConcreteBottom)
+            )
+        )
+        // Subtle architectural concrete wall seams matching editorial studio background
+        val seamColor = Color.Black.copy(alpha = 0.08f)
+        drawLine(seamColor, Offset(size.width * 0.25f, 0f), Offset(size.width * 0.25f, size.height), strokeWidth = 1.5f)
+        drawLine(seamColor, Offset(size.width * 0.68f, 0f), Offset(size.width * 0.68f, size.height), strokeWidth = 1.5f)
+        drawLine(seamColor, Offset(0f, size.height * 0.48f), Offset(size.width, size.height * 0.48f), strokeWidth = 1.5f)
+        // Soft studio top vignette
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.22f)),
+                center = Offset(size.width * 0.5f, size.height * 0.46f),
+                radius = size.maxDimension * 0.72f
+            )
+        )
+    }
+}
+
 @Composable
 private fun StudioEmptyShadowBackdrop(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val shadowColor = Color(0xFF1A2225).copy(alpha = 0.42f)
+        val shadowColor = Color(0xFF1A2225).copy(alpha = 0.45f)
 
-        // Outer jacket silhouette shadow
         val jacket = Path().apply {
-            moveTo(w * 0.24f, h * 0.22f)
-            lineTo(w * 0.76f, h * 0.22f)
-            lineTo(w * 0.84f, h * 0.48f)
-            lineTo(w * 0.70f, h * 0.52f)
-            lineTo(w * 0.66f, h * 0.36f)
-            lineTo(w * 0.66f, h * 0.60f)
-            lineTo(w * 0.34f, h * 0.60f)
-            lineTo(w * 0.34f, h * 0.36f)
-            lineTo(w * 0.30f, h * 0.52f)
-            lineTo(w * 0.16f, h * 0.48f)
+            moveTo(w * 0.24f, h * 0.18f)
+            lineTo(w * 0.76f, h * 0.18f)
+            lineTo(w * 0.86f, h * 0.42f)
+            lineTo(w * 0.72f, h * 0.46f)
+            lineTo(w * 0.66f, h * 0.32f)
+            lineTo(w * 0.66f, h * 0.56f)
+            lineTo(w * 0.34f, h * 0.56f)
+            lineTo(w * 0.34f, h * 0.32f)
+            lineTo(w * 0.28f, h * 0.46f)
+            lineTo(w * 0.14f, h * 0.42f)
             close()
         }
         drawPath(path = jacket, color = shadowColor)
 
-        // Inner top highlight silhouette
         drawRoundRect(
-            color = PureWhite.copy(alpha = 0.14f),
-            topLeft = Offset(w * 0.41f, h * 0.27f),
+            color = PureWhite.copy(alpha = 0.16f),
+            topLeft = Offset(w * 0.41f, h * 0.23f),
             size = Size(w * 0.18f, h * 0.28f),
             cornerRadius = CornerRadius(18f, 18f)
         )
 
-        // Bottom trousers shadow silhouette
         drawRoundRect(
-            color = PureWhite.copy(alpha = 0.16f),
-            topLeft = Offset(w * 0.38f, h * 0.58f),
+            color = PureWhite.copy(alpha = 0.18f),
+            topLeft = Offset(w * 0.39f, h * 0.54f),
             size = Size(w * 0.24f, h * 0.30f),
             cornerRadius = CornerRadius(20f, 20f)
         )
@@ -1091,7 +1279,7 @@ internal fun FirstTimeHintCard(
     }
 }
 
-@Preview(showBackground = true, widthDp = 360, heightDp = 820)
+@Preview(showBackground = true, widthDp = 360, heightDp = 880)
 @Composable
 private fun StudioScreenEmptyPreview() {
     FitCastTheme {

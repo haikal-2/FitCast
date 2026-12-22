@@ -18,6 +18,7 @@ import com.fitcast.cuacagaya.data.repository.WearOutcome
 import com.fitcast.cuacagaya.data.repository.WeatherRepository
 import com.fitcast.cuacagaya.domain.engine.OutfitRecommendationEngine
 import com.fitcast.cuacagaya.domain.engine.RecommendedOutfit
+import com.fitcast.cuacagaya.domain.processor.ImageProcessor
 import com.fitcast.cuacagaya.worker.MorningBriefingWorker
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -48,6 +49,9 @@ data class HomeUiState(
     val isFavoriteOutfit: Boolean = false,
     val isLoadingWeather: Boolean = false,
     val isWearingOutfit: Boolean = false,
+    val aiLookbookPath: String? = null,
+    val isGeneratingLookbook: Boolean = false,
+    val aiLookbookAvailable: Boolean = false,
     val lastWearOutcome: WearOutcome? = null,
     val shuffleNonce: Int = 0,
     val statusMessage: String? = null,
@@ -66,10 +70,13 @@ class HomeViewModel(
     private val weatherRepo: WeatherRepository,
     private val wardrobeRepo: WardrobeRepository,
     private val userPreferences: UserPreferencesRepository,
-    private val engine: OutfitRecommendationEngine
+    private val engine: OutfitRecommendationEngine,
+    private val imageProcessor: ImageProcessor? = null
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState())
+    private val _uiState = MutableStateFlow(
+        HomeUiState(aiLookbookAvailable = imageProcessor?.isAiStudioConfigured() == true)
+    )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private var currentOwnerId: String = OwnerIds.GUEST
@@ -388,7 +395,8 @@ class HomeViewModel(
                 recommendation = nextRec,
                 selectedStudioSlot = item.category,
                 lockedCategories = lockedItemsMap.keys.toSet(),
-                isFavoriteOutfit = isFav
+                isFavoriteOutfit = isFav,
+                aiLookbookPath = null
             )
         }
     }
@@ -434,8 +442,38 @@ class HomeViewModel(
                 recommendation = newRec,
                 combinationIndex = nextIndex,
                 shuffleNonce = state.shuffleNonce + 1,
-                isFavoriteOutfit = isFav
+                isFavoriteOutfit = isFav,
+                aiLookbookPath = null
             )
+        }
+    }
+
+    fun generateAiStudioLookbook() = viewModelScope.launch {
+        val processor = imageProcessor ?: return@launch
+        if (_uiState.value.isGeneratingLookbook) return@launch
+        val rec = _uiState.value.recommendation
+        val items = listOfNotNull(rec?.outer, rec?.top, rec?.bottom, rec?.shoes)
+            .ifEmpty { _uiState.value.wardrobeItems.filter { it.isClean }.take(4) }
+        if (items.isEmpty()) return@launch
+
+        val isRainy = rec?.bringUmbrella == true || (_uiState.value.weather?.rainProbability ?: 0) >= 50
+        _uiState.update { it.copy(isGeneratingLookbook = true) }
+        val result = processor.generateStudioLookbook(items, isRainy)
+        result.onSuccess { path ->
+            _uiState.update {
+                it.copy(
+                    aiLookbookPath = path,
+                    isGeneratingLookbook = false,
+                    statusMessage = "AI Studio Lookbook berhasil dirender"
+                )
+            }
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    isGeneratingLookbook = false,
+                    statusMessage = err.message ?: "Gagal merender AI Studio Lookbook"
+                )
+            }
         }
     }
 

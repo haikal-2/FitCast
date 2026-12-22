@@ -48,6 +48,9 @@ android {
 
         val googleWebClientId = localProps.getProperty("GOOGLE_WEB_CLIENT_ID", "").trim().trim('"')
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
+
+        val geminiApiKey = localProps.getProperty("GEMINI_API_KEY", "").trim().trim('"')
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
     }
 
     val releaseStorePath = readReleaseProp("RELEASE_STORE_FILE").trim()

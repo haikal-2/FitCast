@@ -12,6 +12,10 @@ import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
 import androidx.palette.graphics.Palette
 import com.fitcast.cuacagaya.data.local.entity.ColorTone
+import com.fitcast.cuacagaya.data.local.entity.WardrobeCategory
+import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
+import com.fitcast.cuacagaya.data.remote.GeminiStudioImageClient
+import com.fitcast.cuacagaya.data.remote.NanoBananaGarmentResult
 import com.google.android.gms.common.moduleinstall.InstallStatusListener
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -35,6 +39,7 @@ data class DetectedColorSwatch(
 )
 
 enum class CutoutStage {
+    GENERATING_AI_STUDIO,
     CHECKING_MODULE,
     DOWNLOADING_MODULE,
     SEGMENTING
@@ -72,7 +77,64 @@ data class SavedGarmentMedia(
     val heightPx: Int
 )
 
-class ImageProcessor(private val context: Context) {
+class ImageProcessor(
+    private val context: Context,
+    private val geminiClient: GeminiStudioImageClient = GeminiStudioImageClient()
+) {
+
+    fun isAiStudioConfigured(): Boolean = geminiClient.isConfigured()
+
+    /**
+     * Composes a single editorial studio flat-lay lookbook image of the selected outfit
+     * via Gemini Nano Banana (gemini-2.5-flash-image) and caches it locally.
+     */
+    suspend fun generateStudioLookbook(
+        items: List<WardrobeItemEntity>,
+        isRainy: Boolean
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!geminiClient.isConfigured()) {
+            return@withContext Result.failure(
+                IllegalStateException("Tambahkan GEMINI_API_KEY di local.properties untuk mengaktifkan AI Studio Lookbook.")
+            )
+        }
+        val key = items.joinToString("_") { "${it.id}_${it.imagePath.hashCode()}" } + "_rain_$isRainy"
+        val cacheDir = File(context.cacheDir, "studio_lookbooks").apply { mkdirs() }
+        val cachedFile = File(cacheDir, "lookbook_${key.hashCode()}.jpg")
+        if (cachedFile.exists() && cachedFile.length() > 0L) {
+            return@withContext Result.success(cachedFile.absolutePath)
+        }
+
+        val labeledBitmaps = mutableListOf<Pair<String, Bitmap>>()
+        try {
+            for (item in items.take(4)) {
+                val path = item.imagePath.ifBlank { item.thumbnailPath }
+                if (path.isBlank() || !File(path).exists()) continue
+                val bmp = BitmapFactory.decodeFile(path) ?: continue
+                val roleLabel = when (item.category) {
+                    WardrobeCategory.OUTER -> "Outer (${item.name})"
+                    WardrobeCategory.TOP -> "Top (${item.name})"
+                    WardrobeCategory.BOTTOM -> "Bottom (${item.name})"
+                    WardrobeCategory.SHOES -> "Shoes (${item.name})"
+                    else -> item.name
+                }
+                labeledBitmaps.add(roleLabel to bmp)
+            }
+            if (labeledBitmaps.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("Belum ada foto pakaian untuk dirender."))
+            }
+
+            val result = geminiClient.generateOutfitLookbook(labeledBitmaps, isRainy)
+            result.map { rendered ->
+                FileOutputStream(cachedFile).use { out ->
+                    rendered.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                }
+                rendered.recycle()
+                cachedFile.absolutePath
+            }
+        } finally {
+            labeledBitmaps.forEach { (_, bmp) -> runCatching { bmp.recycle() } }
+        }
+    }
 
     /**
      * Decodes a user-selected photo with EXIF orientation correction, caches an oriented original
@@ -105,65 +167,94 @@ class ImageProcessor(private val context: Context) {
         var swatchesFromCutout: List<DetectedColorSwatch> = emptyList()
 
         if (attemptCutout) {
-            val options = SubjectSegmenterOptions.Builder()
-                .enableForegroundBitmap()
-                .enableMultipleSubjects(
-                    SubjectSegmenterOptions.SubjectResultOptions.Builder()
-                        .enableSubjectBitmap()
-                        .build()
-                )
-                .build()
-            val segmenter = SubjectSegmentation.getClient(options)
-            try {
-                onProgress(CutoutProgress(CutoutStage.CHECKING_MODULE))
-                val moduleReady = ensureSubjectSegmenterModule(segmenter) { percent ->
-                    onProgress(CutoutProgress(CutoutStage.DOWNLOADING_MODULE, percent))
-                }
-
-                // Always attempt ML Kit segmentation even if ModuleInstallClient was inconclusive,
-                // because Play Services may already have the module cached or resolve it on demand.
-                onProgress(CutoutProgress(CutoutStage.SEGMENTING))
-                val segResult = withTimeoutOrNull(25_000L) {
-                    segmentGarment(segmenter, originalBitmap)
-                }
-
-                val foreground = segResult?.foregroundBitmap
-                val disconnectedCount = if (foreground != null) countLargeOpaqueComponents(foreground) else 0
-                val subjectCount = segResult?.significantSubjectCount ?: 0
-
-                if (subjectCount >= 2 || disconnectedCount >= 2) {
-                    multipleGarmentsDetected = true
-                    failureReason = "Gagal menyimpan: terdeteksi lebih dari 1 pakaian atau pakaian tertumpuk dalam satu foto (mis. jaket & kaos). Foto 1 pakaian saja secara terpisah agar hasil Auto-Cut rapi."
-                    if (foreground != null && foreground !== originalBitmap) foreground.recycle()
-                    segResult?.primarySubjectBitmap?.let { if (it !== foreground && it !== originalBitmap) it.recycle() }
-                } else {
-                    val chosenCutout = segResult?.primarySubjectBitmap ?: foreground
-                    if (chosenCutout != null && hasSubstantialOpaqueSubject(chosenCutout)) {
-                        val trimmed = trimTransparentBorders(chosenCutout)
-                        val cutoutFile = File(previewDir, "cutout_$stamp.png")
-                        FileOutputStream(cutoutFile).use { out ->
-                            trimmed.compress(Bitmap.CompressFormat.PNG, 92, out)
+            // 1. Primary path: Gemini Nano Banana (gemini-2.5-flash-image) AI Studio Product Shot
+            if (geminiClient.isConfigured()) {
+                onProgress(CutoutProgress(CutoutStage.GENERATING_AI_STUDIO))
+                when (val aiResult = geminiClient.generateGarmentStudioShot(originalBitmap)) {
+                    is NanoBananaGarmentResult.MultipleGarmentsDetected -> {
+                        multipleGarmentsDetected = true
+                        failureReason = aiResult.reason
+                    }
+                    is NanoBananaGarmentResult.Success -> {
+                        val aiStudioFile = File(previewDir, "ai_studio_$stamp.png")
+                        FileOutputStream(aiStudioFile).use { out ->
+                            aiResult.bitmap.compress(Bitmap.CompressFormat.PNG, 92, out)
                         }
-                        swatchesFromCutout = extractSwatchesFromOpaquePixels(trimmed)
-                        cutoutPath = cutoutFile.absolutePath
+                        swatchesFromCutout = extractSwatchesFromOpaquePixels(aiResult.bitmap)
+                        cutoutPath = aiStudioFile.absolutePath
                         cutoutSucceeded = true
-                        if (trimmed !== chosenCutout) trimmed.recycle()
+                        aiResult.bitmap.recycle()
+                    }
+                    is NanoBananaGarmentResult.Unavailable -> {
+                        // Fall through cleanly to on-device ML Kit Subject Segmentation below
+                        failureReason = aiResult.reason
+                    }
+                }
+            }
+
+            // 2. Fallback path (when offline or GEMINI_API_KEY not yet set): On-device ML Kit Subject Segmentation
+            if (!cutoutSucceeded && !multipleGarmentsDetected) {
+                val options = SubjectSegmenterOptions.Builder()
+                    .enableForegroundBitmap()
+                    .enableMultipleSubjects(
+                        SubjectSegmenterOptions.SubjectResultOptions.Builder()
+                            .enableSubjectBitmap()
+                            .build()
+                    )
+                    .build()
+                val segmenter = SubjectSegmentation.getClient(options)
+                try {
+                    onProgress(CutoutProgress(CutoutStage.CHECKING_MODULE))
+                    val moduleReady = ensureSubjectSegmenterModule(segmenter) { percent ->
+                        onProgress(CutoutProgress(CutoutStage.DOWNLOADING_MODULE, percent))
+                    }
+
+                    onProgress(CutoutProgress(CutoutStage.SEGMENTING))
+                    val segResult = withTimeoutOrNull(25_000L) {
+                        segmentGarment(segmenter, originalBitmap)
+                    }
+
+                    val foreground = segResult?.foregroundBitmap
+                    val disconnectedCount = if (foreground != null) countLargeOpaqueComponents(foreground) else 0
+                    val subjectCount = segResult?.significantSubjectCount ?: 0
+
+                    if (subjectCount >= 2 || disconnectedCount >= 2) {
+                        multipleGarmentsDetected = true
+                        failureReason = "Gagal menyimpan: terdeteksi lebih dari 1 pakaian atau pakaian tertumpuk dalam satu foto (mis. jaket & kaos). Foto 1 pakaian saja secara terpisah agar hasil AI Studio rapi."
                         if (foreground != null && foreground !== originalBitmap) foreground.recycle()
                         segResult?.primarySubjectBitmap?.let { if (it !== foreground && it !== originalBitmap) it.recycle() }
                     } else {
-                        if (foreground != null && foreground !== originalBitmap) foreground.recycle()
-                        segResult?.primarySubjectBitmap?.let { if (it !== foreground && it !== originalBitmap) it.recycle() }
-                        failureReason = if (!moduleReady) {
-                            "Modul AI Auto-Cut belum siap. Foto asli tetap bisa langsung kamu simpan, atau ketuk Ulangi Potong saat online."
+                        val chosenCutout = segResult?.primarySubjectBitmap ?: foreground
+                        if (chosenCutout != null && hasSubstantialOpaqueSubject(chosenCutout)) {
+                            val trimmed = trimTransparentBorders(chosenCutout)
+                            val studioCanvas = composeCleanStudioFlatLay(trimmed)
+                            val cutoutFile = File(previewDir, "cutout_$stamp.png")
+                            FileOutputStream(cutoutFile).use { out ->
+                                studioCanvas.compress(Bitmap.CompressFormat.PNG, 92, out)
+                            }
+                            swatchesFromCutout = extractSwatchesFromOpaquePixels(trimmed)
+                            cutoutPath = cutoutFile.absolutePath
+                            cutoutSucceeded = true
+                            failureReason = null
+                            studioCanvas.recycle()
+                            if (trimmed !== chosenCutout) trimmed.recycle()
+                            if (foreground != null && foreground !== originalBitmap) foreground.recycle()
+                            segResult?.primarySubjectBitmap?.let { if (it !== foreground && it !== originalBitmap) it.recycle() }
                         } else {
-                            "Subjek pakaian kurang kontras dengan latar. Foto asli siap disimpan, atau coba Ulangi Potong."
+                            if (foreground != null && foreground !== originalBitmap) foreground.recycle()
+                            segResult?.primarySubjectBitmap?.let { if (it !== foreground && it !== originalBitmap) it.recycle() }
+                            failureReason = if (!moduleReady) {
+                                "Modul AI belum siap. Foto asli tetap bisa langsung kamu simpan, atau ketuk Ulangi Potong saat online."
+                            } else {
+                                "Subjek pakaian kurang kontras dengan latar. Foto asli siap disimpan, atau coba Ulangi Potong."
+                            }
                         }
                     }
+                } catch (_: Throwable) {
+                    failureReason = "Pemrosesan AI belum berhasil pada foto ini. Foto asli tetap siap kamu simpan."
+                } finally {
+                    runCatching { segmenter.close() }
                 }
-            } catch (_: Throwable) {
-                failureReason = "Auto-Cut AI belum bisa memotong foto ini. Foto asli tetap siap kamu simpan."
-            } finally {
-                runCatching { segmenter.close() }
             }
         }
 
@@ -446,6 +537,37 @@ class ImageProcessor(private val context: Context) {
         return runCatching {
             Bitmap.createBitmap(source, left, top, cropW, cropH)
         }.getOrDefault(source)
+    }
+
+    /**
+     * Places a segmented garment cleanly centered inside a square transparent canvas
+     * with soft editorial lighting & subtle drop shadow so it looks polished in catalog cards.
+     */
+    private fun composeCleanStudioFlatLay(trimmedGarment: Bitmap): Bitmap {
+        val canvasSize = 900
+        val out = Bitmap.createBitmap(canvasSize, canvasSize, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val maxGarmentSide = (canvasSize * 0.80f)
+        val scale = minOf(maxGarmentSide / trimmedGarment.width, maxGarmentSide / trimmedGarment.height)
+        val drawW = (trimmedGarment.width * scale).toInt().coerceAtLeast(1)
+        val drawH = (trimmedGarment.height * scale).toInt().coerceAtLeast(1)
+        val left = (canvasSize - drawW) / 2f
+        val top = (canvasSize - drawH) / 2f
+
+        // Soft studio contact shadow beneath the garment
+        val shadowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(38, 15, 23, 42)
+            maskFilter = android.graphics.BlurMaskFilter(24f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+        val scaled = trimmedGarment.scale(drawW, drawH)
+        val alphaShadow = scaled.extractAlpha()
+        canvas.drawBitmap(alphaShadow, left + 8f, top + 16f, shadowPaint)
+        alphaShadow.recycle()
+
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(scaled, left, top, paint)
+        if (scaled !== trimmedGarment) scaled.recycle()
+        return out
     }
 
     private fun hasSubstantialOpaqueSubject(bitmap: Bitmap): Boolean {

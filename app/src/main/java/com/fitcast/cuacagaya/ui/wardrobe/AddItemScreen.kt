@@ -1140,6 +1140,7 @@ private fun PhotoCutoutCard(
                                 modifier = Modifier.size(32.dp)
                             )
                             val stageLabel = when (scanState.cutoutStage) {
+                                CutoutStage.GENERATING_AI_STUDIO -> "Nano Banana AI sedang membuat foto katalog studio…"
                                 CutoutStage.CHECKING_MODULE -> stringResource(R.string.add_item_mlkit_checking)
                                 CutoutStage.DOWNLOADING_MODULE -> stringResource(
                                     R.string.add_item_mlkit_downloading,

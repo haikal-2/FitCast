@@ -122,9 +122,13 @@ class FitCastDatabaseMigrationTest {
         v1Db.close()
         helper.close()
 
-        // Open with Room v3 applying MIGRATION_2_3 automatically
+        // Open with Room v4 applying MIGRATION_2_3 and MIGRATION_3_4 automatically
         val roomDb = Room.databaseBuilder(context, FitCastDatabase::class.java, dbName)
-            .addMigrations(FitCastDatabase.MIGRATION_1_2, FitCastDatabase.MIGRATION_2_3)
+            .addMigrations(
+                FitCastDatabase.MIGRATION_1_2,
+                FitCastDatabase.MIGRATION_2_3,
+                FitCastDatabase.MIGRATION_3_4
+            )
             .build()
 
         try {

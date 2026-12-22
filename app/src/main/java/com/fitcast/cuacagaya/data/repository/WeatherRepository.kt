@@ -40,6 +40,11 @@ class WeatherRepository(
 
     suspend fun clearCache() = weatherDao.clearWeatherCache()
 
+    fun hasLocationPermission(): Boolean = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+
     suspend fun searchCities(query: String): Result<List<CitySearchResult>> {
         val clean = query.trim()
         if (clean.length < 2) return Result.success(emptyList())

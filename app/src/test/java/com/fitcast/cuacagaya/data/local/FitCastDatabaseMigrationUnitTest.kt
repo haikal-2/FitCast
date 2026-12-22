@@ -11,28 +11,32 @@ import java.io.File
 class FitCastDatabaseMigrationUnitTest {
 
     @Test
-    fun `migration chain spans versions 1 to 2 to 3 without gaps`() {
+    fun `migration chain spans versions 1 to 2 to 3 to 4 without gaps`() {
         assertEquals(1, FitCastDatabase.MIGRATION_1_2.startVersion)
         assertEquals(2, FitCastDatabase.MIGRATION_1_2.endVersion)
         assertEquals(2, FitCastDatabase.MIGRATION_2_3.startVersion)
         assertEquals(3, FitCastDatabase.MIGRATION_2_3.endVersion)
+        assertEquals(3, FitCastDatabase.MIGRATION_3_4.startVersion)
+        assertEquals(4, FitCastDatabase.MIGRATION_3_4.endVersion)
     }
 
     @Test
-    fun `exported v3 schema contains all required tables and indices`() {
+    fun `exported v4 schema contains all required tables and indices`() {
         val candidates = listOf(
-            File("schemas/com.fitcast.cuacagaya.data.local.FitCastDatabase/3.json"),
-            File("app/schemas/com.fitcast.cuacagaya.data.local.FitCastDatabase/3.json")
+            File("schemas/com.fitcast.cuacagaya.data.local.FitCastDatabase/4.json"),
+            File("app/schemas/com.fitcast.cuacagaya.data.local.FitCastDatabase/4.json")
         )
         val schemaFile = candidates.firstOrNull { it.exists() }
-        assertTrue("Exported Room schema 3.json must exist", schemaFile != null)
+        assertTrue("Exported Room schema 4.json must exist", schemaFile != null)
 
         val json = schemaFile!!.readText()
-        assertTrue(json.contains("\"version\": 3"))
+        assertTrue(json.contains("\"version\": 4"))
         assertTrue(json.contains("\"tableName\": \"wardrobe_items\""))
         assertTrue(json.contains("\"tableName\": \"saved_outfits\""))
         assertTrue(json.contains("\"tableName\": \"wear_logs\""))
         assertTrue(json.contains("\"tableName\": \"weather_cache\""))
+        assertTrue(json.contains("\"tableName\": \"user_accounts\""))
+        assertTrue(json.contains("index_user_accounts_email"))
         assertTrue(json.contains("index_wardrobe_items_ownerId"))
         assertTrue(json.contains("index_wardrobe_items_ownerId_isClean"))
         assertTrue(json.contains("index_saved_outfits_ownerId"))

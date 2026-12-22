@@ -218,13 +218,55 @@
     <string name="onboarding_slide3_title">Pantau Cucian</string>
     <string name="onboarding_slide3_body">Catat outfit yang dipakai sekali sehari. Pakaian yang mencapai batas pakai otomatis masuk ke antrean cucian.</string>
 
-    <!-- Layar Masuk & Akun -->
+    <!-- Layar Masuk & Daftar -->
     <string name="auth_title">Masuk ke FitCast</string>
-    <string name="auth_subtitle">Masuk dengan Google untuk memisahkan lemari per akun, atau lanjut tanpa akun terlebih dahulu. Data tamu akan otomatis dipindahkan saat kamu masuk nanti.</string>
+    <string name="auth_register_title">Daftar Akun FitCast</string>
+    <string name="auth_subtitle">Masuk dengan Google atau akun FitCast untuk mulai menyusun lemari digitalmu.</string>
+    <string name="auth_tab_login">Masuk</string>
+    <string name="auth_tab_register">Daftar</string>
     <string name="auth_google_cta">Masuk dengan Google</string>
-    <string name="auth_guest_cta">Lanjut tanpa akun</string>
-    <string name="auth_signing_in">Menghubungkan akun Google…</string>
+    <string name="auth_or_divider">atau masuk dengan akun FitCast</string>
+    <string name="auth_name_label">Nama Lengkap</string>
+    <string name="auth_name_hint">Masukkan nama lengkapmu</string>
+    <string name="auth_email_label">Email</string>
+    <string name="auth_email_hint">nama@email.com</string>
+    <string name="auth_password_label">Kata Sandi</string>
+    <string name="auth_password_hint">Minimal 6 karakter</string>
+    <string name="auth_confirm_password_label">Konfirmasi Kata Sandi</string>
+    <string name="auth_confirm_password_hint">Ulangi kata sandi</string>
+    <string name="auth_login_cta">Masuk dengan Akun FitCast</string>
+    <string name="auth_register_cta">Daftar Sekarang</string>
+    <string name="auth_switch_to_register_prefix">Belum punya akun? </string>
+    <string name="auth_switch_to_register_action">Daftar</string>
+    <string name="auth_switch_to_login_prefix">Sudah punya akun? </string>
+    <string name="auth_switch_to_login_action">Masuk</string>
+    <string name="auth_toggle_password_cd">Tampilkan atau sembunyikan kata sandi</string>
+    <string name="auth_signing_in">Memproses akun…</string>
     <string name="auth_privacy_note">Foto pakaianmu tetap tersimpan 100% di perangkat ini dan tidak pernah diunggah ke server.</string>
+
+    <!-- Panduan Interaktif Gaya Gojek (Spotlight Coachmark) -->
+    <string name="tour_step_counter">Panduan %1$d dari %2$d</string>
+    <string name="tour_prev">Sebelumnya</string>
+    <string name="tour_finish">Mulai Pakai</string>
+    <string name="tour_step_location_title">Pilih Lokasi Cuaca</string>
+    <string name="tour_step_location_desc">Ketuk tombol ini untuk mengambil cuaca lewat lokasi perkiraan GPS atau mencari kotamu secara manual.</string>
+    <string name="tour_step_topbar_title">Notifikasi &amp; Profil Akun</string>
+    <string name="tour_step_topbar_desc">Ketuk lonceng untuk mengatur pengingat cuaca pagi, dan ketuk ikon profil untuk mengelola akun, privasi, atau mengulang panduan.</string>
+    <string name="tour_step_home_title">Layar Beranda</string>
+    <string name="tour_step_home_desc">Di Beranda kamu bisa melihat statistik lemari dan rekomendasi outfit harian yang langsung menyesuaikan suhu serta peluang hujan.</string>
+    <string name="tour_step_studio_title">Mix &amp; Match Studio</string>
+    <string name="tour_step_studio_desc">Ketuk tab Studio untuk mengganti item per slot, mengunci pakaian favorit, mengacak kombinasi, dan menyimpan padanan terbaikmu.</string>
+    <string name="tour_step_wardrobe_title">Lemari Digital</string>
+    <string name="tour_step_wardrobe_desc">Di tab Lemari kamu bisa memfoto pakaian baru dengan Auto-Cut AI, melihat semua koleksi, dan mengubah detail item kapan saja.</string>
+    <string name="tour_step_laundry_title">Pelacak Cucian</string>
+    <string name="tour_step_laundry_desc">Pakaian yang mencapai batas pakai otomatis masuk ke tab Cucian. Tandai selesai cuci agar kembali siap dipakai.</string>
+
+    <!-- Editorial Intro Slides -->
+    <string name="intro_weather_title">Peringatan Cuaca</string>
+    <string name="intro_weather_subtitle">Dapatkan briefing outfit otomatis setiap pagi sebelum cuaca berubah tiba-tiba.</string>
+    <string name="intro_wardrobe_title">Lemari Digital Pintar</string>
+    <string name="intro_wardrobe_subtitle">Foto bajumu sekali, AI menghapus latar belakang dan meracik kombinasi terbaik untukmu.</string>
+    <string name="intro_start_cta">Mulai FitCast</string>
 
     <!-- Checklist Mulai Cepat di Beranda -->
     <string name="checklist_title">Checklist Mulai Cepat</string>

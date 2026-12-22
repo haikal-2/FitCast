@@ -6,9 +6,11 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.fitcast.cuacagaya.data.local.dao.UserAccountDao
 import com.fitcast.cuacagaya.data.local.dao.WardrobeDao
 import com.fitcast.cuacagaya.data.local.dao.WeatherDao
 import com.fitcast.cuacagaya.data.local.entity.SavedOutfitEntity
+import com.fitcast.cuacagaya.data.local.entity.UserAccountEntity
 import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
 import com.fitcast.cuacagaya.data.local.entity.WearLogEntity
 import com.fitcast.cuacagaya.data.local.entity.WeatherCacheEntity
@@ -18,14 +20,16 @@ import com.fitcast.cuacagaya.data.local.entity.WeatherCacheEntity
         WardrobeItemEntity::class,
         SavedOutfitEntity::class,
         WearLogEntity::class,
-        WeatherCacheEntity::class
+        WeatherCacheEntity::class,
+        UserAccountEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class FitCastDatabase : RoomDatabase() {
     abstract fun wardrobeDao(): WardrobeDao
     abstract fun weatherDao(): WeatherDao
+    abstract fun userAccountDao(): UserAccountDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -153,6 +157,25 @@ abstract class FitCastDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS user_accounts (
+                        uid TEXT NOT NULL PRIMARY KEY,
+                        displayName TEXT NOT NULL,
+                        email TEXT NOT NULL,
+                        passwordSalt TEXT NOT NULL,
+                        passwordHash TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_user_accounts_email ON user_accounts(email)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: FitCastDatabase? = null
 
@@ -163,7 +186,7 @@ abstract class FitCastDatabase : RoomDatabase() {
                     FitCastDatabase::class.java,
                     "fitcast_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

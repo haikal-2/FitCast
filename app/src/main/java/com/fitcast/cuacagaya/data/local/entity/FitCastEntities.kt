@@ -111,3 +111,17 @@ data class WeatherCacheEntity(
     val rainProbability: Int,
     val lastUpdated: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "user_accounts",
+    indices = [Index(value = ["email"], unique = true)]
+)
+data class UserAccountEntity(
+    @PrimaryKey val uid: String,
+    val displayName: String,
+    val email: String,
+    val passwordSalt: String = "",
+    val passwordHash: String = "",
+    val provider: String = "fitcast",
+    val createdAt: Long = System.currentTimeMillis()
+)

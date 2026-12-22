@@ -77,6 +77,7 @@ class HomeViewModel(
     private var lastWornByItemId: Map<Long, Long> = emptyMap()
     private val lockedItemsMap = mutableMapOf<String, WardrobeItemEntity>()
     private var citySearchJob: Job? = null
+    private var startupWeatherChecked: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -95,6 +96,11 @@ class HomeViewModel(
                     }
                 }
                 .collect { data ->
+                    if (!startupWeatherChecked) {
+                        startupWeatherChecked = true
+                        maybeAutoRefreshWeather(data.prefs, data.weather)
+                    }
+
                     currentItems = data.items
                     lastWornByItemId = buildLastWornMap(data.wearLogs)
 
@@ -104,14 +110,21 @@ class HomeViewModel(
                     lockedItemsMap.clear()
                     lockedItemsMap.putAll(validLocks)
 
-                    val rec = data.weather?.let { activeWeather ->
-                        engine.recommend(
-                            weather = activeWeather,
+                    val rec = when {
+                        data.weather != null -> engine.recommend(
+                            weather = data.weather,
                             allItems = data.items,
                             lockedItems = lockedItemsMap,
                             preferredStyle = _uiState.value.selectedStyle,
                             lastWornAtByItemId = lastWornByItemId
                         )
+                        data.items.isNotEmpty() -> engine.recommendWithoutWeather(
+                            allItems = data.items,
+                            lockedItems = lockedItemsMap,
+                            preferredStyle = _uiState.value.selectedStyle,
+                            lastWornAtByItemId = lastWornByItemId
+                        )
+                        else -> null
                     }
 
                     val cleanCount = data.items.count { it.isClean }
@@ -144,6 +157,36 @@ class HomeViewModel(
                         )
                     }
                 }
+        }
+    }
+
+    private fun maybeAutoRefreshWeather(prefs: UserPreferences, cached: WeatherCacheEntity?) {
+        val isStale = cached == null ||
+            (System.currentTimeMillis() - cached.lastUpdated) > STALE_WEATHER_MILLIS
+        if (!isStale) return
+
+        val savedCity = prefs.lastCityName?.trim()?.takeIf { it.isNotBlank() }
+        val fallbackCity = cached?.cityName?.trim()?.takeIf { it.isNotBlank() }
+        when {
+            savedCity != null -> autoRefreshSilently { weatherRepo.refreshWeatherByCity(savedCity) }
+            weatherRepo.hasLocationPermission() -> autoRefreshSilently { weatherRepo.refreshWeatherByCurrentLocation() }
+            fallbackCity != null -> autoRefreshSilently { weatherRepo.refreshWeatherByCity(fallbackCity) }
+        }
+    }
+
+    private fun autoRefreshSilently(action: suspend () -> Result<WeatherCacheEntity>) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingWeather = true) }
+            val result = action()
+            result.onSuccess { entity ->
+                userPreferences.setLastCityName(entity.cityName)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    isLoadingWeather = false,
+                    weatherError = if (result.isFailure) "Offline" else null
+                )
+            }
         }
     }
 
@@ -336,12 +379,15 @@ class HomeViewModel(
         }
         val harmony = resolveHarmonyLabel(updated.top, updated.bottom)
         lockedItemsMap[item.category] = item
-        _uiState.update {
-            it.copy(
-                recommendation = updated.copy(harmonyLabel = harmony, missingCategories = missing),
+        val nextRec = updated.copy(harmonyLabel = harmony, missingCategories = missing)
+        val recItemIds = listOfNotNull(nextRec.top?.id, nextRec.bottom?.id, nextRec.outer?.id, nextRec.shoes?.id).joinToString(",")
+        _uiState.update { state ->
+            val isFav = recItemIds.isNotBlank() && state.favoriteOutfits.any { it.itemIds == recItemIds }
+            state.copy(
+                recommendation = nextRec,
                 selectedStudioSlot = item.category,
                 lockedCategories = lockedItemsMap.keys.toSet(),
-                isFavoriteOutfit = false
+                isFavoriteOutfit = isFav
             )
         }
     }
@@ -352,21 +398,42 @@ class HomeViewModel(
     }
 
     fun shuffleOutfit() {
-        val weather = _uiState.value.weather ?: return
-        val newRec = engine.recommend(
-            weather = weather,
-            allItems = currentItems,
-            lockedItems = lockedItemsMap,
-            preferredStyle = _uiState.value.selectedStyle,
-            lastWornAtByItemId = lastWornByItemId
-        )
+        if (currentItems.isEmpty()) return
+        val currentRec = _uiState.value.recommendation
+        val unlockedCurrentIds = buildSet {
+            currentRec?.top?.takeIf { !lockedItemsMap.containsKey(WardrobeCategory.TOP) }?.let { add(it.id) }
+            currentRec?.bottom?.takeIf { !lockedItemsMap.containsKey(WardrobeCategory.BOTTOM) }?.let { add(it.id) }
+            currentRec?.outer?.takeIf { !lockedItemsMap.containsKey(WardrobeCategory.OUTER) }?.let { add(it.id) }
+            currentRec?.shoes?.takeIf { !lockedItemsMap.containsKey(WardrobeCategory.SHOES) }?.let { add(it.id) }
+        }
+        val weather = _uiState.value.weather
+        val newRec = if (weather != null) {
+            engine.recommend(
+                weather = weather,
+                allItems = currentItems,
+                lockedItems = lockedItemsMap,
+                preferredStyle = _uiState.value.selectedStyle,
+                lastWornAtByItemId = lastWornByItemId,
+                excludeItemIds = unlockedCurrentIds
+            )
+        } else {
+            engine.recommendWithoutWeather(
+                allItems = currentItems,
+                lockedItems = lockedItemsMap,
+                preferredStyle = _uiState.value.selectedStyle,
+                lastWornAtByItemId = lastWornByItemId,
+                excludeItemIds = unlockedCurrentIds
+            )
+        }
+        val recItemIds = listOfNotNull(newRec.top?.id, newRec.bottom?.id, newRec.outer?.id, newRec.shoes?.id).joinToString(",")
         _uiState.update { state ->
             val nextIndex = (state.combinationIndex % state.totalCombinations.coerceAtLeast(1)) + 1
+            val isFav = recItemIds.isNotBlank() && state.favoriteOutfits.any { it.itemIds == recItemIds }
             state.copy(
                 recommendation = newRec,
                 combinationIndex = nextIndex,
                 shuffleNonce = state.shuffleNonce + 1,
-                isFavoriteOutfit = false
+                isFavoriteOutfit = isFav
             )
         }
     }
@@ -469,5 +536,9 @@ class HomeViewModel(
             top.colorTone != bottom.colorTone -> "Harmoni Kontras Seimbang"
             else -> "Harmoni Senada"
         }
+    }
+
+    companion object {
+        private const val STALE_WEATHER_MILLIS = 30L * 60L * 1000L
     }
 }

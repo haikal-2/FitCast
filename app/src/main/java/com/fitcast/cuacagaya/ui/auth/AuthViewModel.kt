@@ -12,12 +12,14 @@ import com.fitcast.cuacagaya.data.repository.WeatherRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class AuthUiState(
     val user: AuthUserInfo? = null,
     val activeOwnerId: String = OwnerIds.GUEST,
+    val isSessionReady: Boolean = false,
     val isLoading: Boolean = false,
     val statusMessage: String? = null
 ) {
@@ -36,10 +38,16 @@ class AuthViewModel(
 
     init {
         viewModelScope.launch {
-            authGateway.authState.collect { user ->
-                val targetOwner = user?.uid ?: OwnerIds.GUEST
-                userPreferences.setActiveOwnerId(targetOwner)
-                _uiState.update { it.copy(user = user, activeOwnerId = targetOwner) }
+            val savedUid = userPreferences.preferences.first().loggedInUid
+            val restored = authGateway.restoreSession(savedUid)
+            if (restored != null) {
+                userPreferences.setActiveOwnerId(restored.uid)
+                userPreferences.setLoggedInUid(restored.uid)
+                _uiState.update {
+                    it.copy(user = restored, activeOwnerId = restored.uid, isSessionReady = true)
+                }
+            } else {
+                _uiState.update { it.copy(isSessionReady = true) }
             }
         }
     }
@@ -50,18 +58,7 @@ class AuthViewModel(
             _uiState.update { it.copy(isLoading = true, statusMessage = null) }
             val result = authGateway.signInWithGoogle(activityContext)
             result.onSuccess { user ->
-                // Migrate any guest wardrobe, outfits, and wear logs into the signed-in account.
-                wardrobeRepository.migrateGuestDataToUser(user.uid)
-                userPreferences.setActiveOwnerId(user.uid)
-                userPreferences.setAuthPromptSeen(true)
-                _uiState.update {
-                    it.copy(
-                        user = user,
-                        activeOwnerId = user.uid,
-                        isLoading = false,
-                        statusMessage = "Berhasil masuk sebagai ${user.displayName}"
-                    )
-                }
+                finalizeSignIn(user, "Berhasil masuk sebagai ${user.displayName}")
                 onComplete()
             }.onFailure { err ->
                 _uiState.update {
@@ -74,12 +71,67 @@ class AuthViewModel(
         }
     }
 
-    fun continueAsGuest(onComplete: () -> Unit = {}) {
+    fun signInWithEmail(email: String, password: String, onComplete: () -> Unit = {}) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
-            userPreferences.setActiveOwnerId(OwnerIds.GUEST)
-            userPreferences.setAuthPromptSeen(true)
-            _uiState.update { it.copy(activeOwnerId = OwnerIds.GUEST) }
-            onComplete()
+            _uiState.update { it.copy(isLoading = true, statusMessage = null) }
+            val result = authGateway.signInWithEmail(email, password)
+            result.onSuccess { user ->
+                finalizeSignIn(user, "Selamat datang kembali, ${user.displayName}")
+                onComplete()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = err.message ?: "Gagal masuk ke akun FitCast"
+                    )
+                }
+            }
+        }
+    }
+
+    fun registerWithEmail(
+        displayName: String,
+        email: String,
+        password: String,
+        confirmPassword: String,
+        onComplete: () -> Unit = {}
+    ) {
+        if (_uiState.value.isLoading) return
+        if (password != confirmPassword) {
+            _uiState.update { it.copy(statusMessage = "Konfirmasi kata sandi tidak cocok.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, statusMessage = null) }
+            val result = authGateway.registerWithEmail(displayName, email, password)
+            result.onSuccess { user ->
+                finalizeSignIn(user, "Akun FitCast berhasil dibuat. Selamat datang, ${user.displayName}!")
+                onComplete()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = err.message ?: "Gagal mendaftarkan akun FitCast"
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun finalizeSignIn(user: AuthUserInfo, message: String) {
+        wardrobeRepository.migrateGuestDataToUser(user.uid)
+        userPreferences.setActiveOwnerId(user.uid)
+        userPreferences.setLoggedInUid(user.uid)
+        userPreferences.setAuthPromptSeen(true)
+        _uiState.update {
+            it.copy(
+                user = user,
+                activeOwnerId = user.uid,
+                isSessionReady = true,
+                isLoading = false,
+                statusMessage = message
+            )
         }
     }
 
@@ -88,13 +140,14 @@ class AuthViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             authGateway.signOut(context)
+            userPreferences.setLoggedInUid(null)
             userPreferences.setActiveOwnerId(OwnerIds.GUEST)
             _uiState.update {
                 it.copy(
                     user = null,
                     activeOwnerId = OwnerIds.GUEST,
                     isLoading = false,
-                    statusMessage = "Berhasil keluar. Sekarang dalam mode tamu."
+                    statusMessage = "Kamu telah keluar dari akun."
                 )
             }
         }
@@ -102,12 +155,14 @@ class AuthViewModel(
 
     fun deleteAccount(activityContext: Context) {
         if (_uiState.value.isLoading) return
+        val currentUid = _uiState.value.user?.uid ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            val result = authGateway.deleteAccount(activityContext)
+            val result = authGateway.deleteAccount(activityContext, currentUid)
             result.onSuccess { deletedUid ->
                 wardrobeRepository.deleteAllDataForOwner(deletedUid)
                 weatherRepository.clearCache()
+                userPreferences.setLoggedInUid(null)
                 userPreferences.setActiveOwnerId(OwnerIds.GUEST)
                 userPreferences.setLastCityName(null)
                 _uiState.update {
@@ -140,7 +195,7 @@ class AuthViewModel(
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    statusMessage = "Seluruh data lokal pada profil ini telah dihapus."
+                    statusMessage = "Seluruh data lokal pada akun ini telah dihapus."
                 )
             }
         }

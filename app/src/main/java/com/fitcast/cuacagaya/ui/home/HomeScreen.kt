@@ -662,12 +662,12 @@ private fun BentoStatsRow(
             label = stringResource(R.string.home_stat_ready),
             value = readyCount.toString(),
             containerColor = fitColors.darkCardSurface,
-            labelColor = fitColors.voltLime,
-            valueColor = fitColors.voltLime,
+            labelColor = MaterialTheme.colorScheme.primary,
+            valueColor = MaterialTheme.colorScheme.primary,
             unitColor = fitColors.mutedText,
             icon = Icons.Outlined.CheckCircle,
-            iconTint = fitColors.voltLime,
-            iconBg = fitColors.voltLime.copy(alpha = 0.16f),
+            iconTint = MaterialTheme.colorScheme.primary,
+            iconBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
             border = BorderStroke(1.dp, fitColors.subtleBorder),
             onClick = onWardrobeClick,
             modifier = Modifier.weight(1f)
@@ -1192,14 +1192,27 @@ private fun WeatherAlertDarkBanner(
     val bodyText = buildAnnotatedString {
         when {
             isRainy -> {
-                withStyle(SpanStyle(color = PureWhite.copy(alpha = 0.86f))) {
-                    append("Potensi hujan $rainProb% siang nanti. FitCast menambahkan ")
-                }
-                withStyle(SpanStyle(color = VoltLime, fontWeight = FontWeight.Bold)) {
-                    append("jaket tahan air")
-                }
-                withStyle(SpanStyle(color = PureWhite.copy(alpha = 0.86f))) {
-                    append(" ke rekomendasimu.")
+                val outerName = recommendation?.outer?.name
+                if (!outerName.isNullOrBlank()) {
+                    withStyle(SpanStyle(color = PureWhite.copy(alpha = 0.86f))) {
+                        append("Potensi hujan $rainProb% siang nanti. FitCast menambahkan ")
+                    }
+                    withStyle(SpanStyle(color = VoltLime, fontWeight = FontWeight.Bold)) {
+                        append(outerName)
+                    }
+                    withStyle(SpanStyle(color = PureWhite.copy(alpha = 0.86f))) {
+                        append(" ke rekomendasimu.")
+                    }
+                } else {
+                    withStyle(SpanStyle(color = PureWhite.copy(alpha = 0.86f))) {
+                        append("Potensi hujan $rainProb% siang nanti. Siapkan ")
+                    }
+                    withStyle(SpanStyle(color = VoltLime, fontWeight = FontWeight.Bold)) {
+                        append("payung atau outer tahan hujan")
+                    }
+                    withStyle(SpanStyle(color = PureWhite.copy(alpha = 0.86f))) {
+                        append(" agar tetap nyaman.")
+                    }
                 }
             }
 
@@ -1231,7 +1244,7 @@ private fun WeatherAlertDarkBanner(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = fitColors.darkCardSurface,
+        color = ObsidianDark,
         border = BorderStroke(1.dp, fitColors.subtleBorder.copy(alpha = 0.4f)),
         modifier = modifier.fillMaxWidth()
     ) {

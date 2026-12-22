@@ -18,8 +18,10 @@ private val Context.fitCastDataStore: DataStore<Preferences> by preferencesDataS
 
 data class UserPreferences(
     val activeOwnerId: String = OwnerIds.GUEST,
+    val loggedInUid: String? = null,
     val onboardingCompleted: Boolean = false,
     val authPromptSeen: Boolean = false,
+    val appTourCompleted: Boolean = false,
     val studioHintSeen: Boolean = false,
     val laundryHintSeen: Boolean = false,
     val morningBriefingEnabled: Boolean = false,
@@ -32,8 +34,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
         val ACTIVE_OWNER_ID = stringPreferencesKey("active_owner_id")
+        val LOGGED_IN_UID = stringPreferencesKey("logged_in_uid")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val AUTH_PROMPT_SEEN = booleanPreferencesKey("auth_prompt_seen")
+        val APP_TOUR_COMPLETED = booleanPreferencesKey("app_tour_completed")
         val STUDIO_HINT_SEEN = booleanPreferencesKey("studio_hint_seen")
         val LAUNDRY_HINT_SEEN = booleanPreferencesKey("laundry_hint_seen")
         val MORNING_BRIEFING_ENABLED = booleanPreferencesKey("morning_briefing_enabled")
@@ -45,8 +49,10 @@ class UserPreferencesRepository(private val context: Context) {
     val preferences: Flow<UserPreferences> = context.fitCastDataStore.data.map { prefs ->
         UserPreferences(
             activeOwnerId = prefs[Keys.ACTIVE_OWNER_ID] ?: OwnerIds.GUEST,
+            loggedInUid = prefs[Keys.LOGGED_IN_UID],
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             authPromptSeen = prefs[Keys.AUTH_PROMPT_SEEN] ?: false,
+            appTourCompleted = prefs[Keys.APP_TOUR_COMPLETED] ?: false,
             studioHintSeen = prefs[Keys.STUDIO_HINT_SEEN] ?: false,
             laundryHintSeen = prefs[Keys.LAUNDRY_HINT_SEEN] ?: false,
             morningBriefingEnabled = prefs[Keys.MORNING_BRIEFING_ENABLED] ?: false,
@@ -64,9 +70,25 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setLoggedInUid(uid: String?) {
+        context.fitCastDataStore.edit { prefs ->
+            if (uid.isNullOrBlank()) {
+                prefs.remove(Keys.LOGGED_IN_UID)
+            } else {
+                prefs[Keys.LOGGED_IN_UID] = uid
+            }
+        }
+    }
+
     suspend fun setOnboardingCompleted(completed: Boolean) {
         context.fitCastDataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_COMPLETED] = completed
+        }
+    }
+
+    suspend fun setAppTourCompleted(completed: Boolean) {
+        context.fitCastDataStore.edit { prefs ->
+            prefs[Keys.APP_TOUR_COMPLETED] = completed
         }
     }
 
@@ -108,7 +130,7 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun resetGuides() {
         context.fitCastDataStore.edit { prefs ->
-            prefs[Keys.ONBOARDING_COMPLETED] = false
+            prefs[Keys.APP_TOUR_COMPLETED] = false
             prefs[Keys.STUDIO_HINT_SEEN] = false
             prefs[Keys.LAUNDRY_HINT_SEEN] = false
         }

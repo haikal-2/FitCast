@@ -34,7 +34,7 @@ class FitCastApplication : Application() {
 class AppContainer(application: Application) {
     val database: FitCastDatabase by lazy { FitCastDatabase.getInstance(application) }
     val userPreferences: UserPreferencesRepository by lazy { UserPreferencesRepository(application) }
-    val authGateway: FitCastAuthGateway by lazy { FirebaseAuthRepository(application) }
+    val authGateway: FitCastAuthGateway by lazy { FirebaseAuthRepository(application, database.userAccountDao()) }
     private val weatherApi: WeatherApiService by lazy { WeatherApiService.create() }
 
     val weatherRepository: WeatherRepository by lazy {

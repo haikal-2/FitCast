@@ -332,4 +332,47 @@ class OutfitRecommendationEngineTest {
 
         assertEquals(21L, result.top?.id)
     }
+
+    @Test
+    fun `recommendWithoutWeather produces clean studio mix without fake weather advice`() {
+        val result = engine.recommendWithoutWeather(
+            allItems = sampleItems,
+            preferredStyle = OutfitStyle.CASUAL,
+            random = Random(3)
+        )
+
+        assertTrue(result.isComplete)
+        assertFalse(result.bringUmbrella)
+        assertEquals("", result.weatherAdvice)
+        assertNotNull(result.top)
+        assertNotNull(result.bottom)
+        assertNotNull(result.shoes)
+        assertNotEquals(3L, result.top?.id)
+    }
+
+    @Test
+    fun `shuffle with excludeItemIds rotates to alternate unlocked clean items`() {
+        val weather = WeatherCacheEntity(
+            cityName = "Bandung",
+            temperature = 24.0,
+            feelsLike = 24.0,
+            humidity = 70,
+            windSpeed = 2.0,
+            weatherMain = "Clouds",
+            weatherDescription = "Berawan",
+            rainProbability = 10
+        )
+
+        val first = engine.recommend(weather = weather, allItems = sampleItems, random = Random(1))
+        val excluded = setOfNotNull(first.top?.id, first.bottom?.id)
+        val second = engine.recommend(
+            weather = weather,
+            allItems = sampleItems,
+            excludeItemIds = excluded,
+            random = Random(1)
+        )
+
+        assertNotEquals(first.top?.id, second.top?.id)
+        assertNotEquals(first.bottom?.id, second.bottom?.id)
+    }
 }

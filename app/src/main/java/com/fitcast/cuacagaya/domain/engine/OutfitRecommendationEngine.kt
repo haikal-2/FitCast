@@ -29,6 +29,7 @@ class OutfitRecommendationEngine {
         lockedItems: Map<String, WardrobeItemEntity> = emptyMap(),
         preferredStyle: String? = null,
         lastWornAtByItemId: Map<Long, Long> = emptyMap(),
+        excludeItemIds: Set<Long> = emptySet(),
         random: Random = Random.Default
     ): RecommendedOutfit {
         val cleanItems = allItems.filter { it.isClean }
@@ -52,6 +53,7 @@ class OutfitRecommendationEngine {
             lockedItems[cat]?.takeIf { it.isClean }?.let { return it }
             val candidates = cleanItems.filter { it.category == cat }
             if (candidates.isEmpty()) return null
+            val hasAlternative = candidates.any { it.id !in excludeItemIds }
 
             val scored = candidates.map { item ->
                 var score = 0
@@ -68,6 +70,10 @@ class OutfitRecommendationEngine {
 
                 if (anchorColorTone != null) {
                     score += colorHarmonyScore(anchorColorTone, item.colorTone)
+                }
+
+                if (hasAlternative && item.id in excludeItemIds) {
+                    score -= 35
                 }
 
                 score += oldestWornRank[item.id] ?: 0
@@ -133,6 +139,42 @@ class OutfitRecommendationEngine {
             bringUmbrella = isRainy,
             harmonyLabel = harmony,
             missingCategories = missing
+        )
+    }
+
+    /**
+     * Generates a clean outfit combination for Studio mixing even when weather has not been set yet,
+     * without fabricating weather advice or rain alerts.
+     */
+    fun recommendWithoutWeather(
+        allItems: List<WardrobeItemEntity>,
+        lockedItems: Map<String, WardrobeItemEntity> = emptyMap(),
+        preferredStyle: String? = null,
+        lastWornAtByItemId: Map<Long, Long> = emptyMap(),
+        excludeItemIds: Set<Long> = emptySet(),
+        random: Random = Random.Default
+    ): RecommendedOutfit {
+        val neutralWeather = WeatherCacheEntity(
+            cityName = "",
+            temperature = 24.0,
+            feelsLike = 24.0,
+            humidity = 65,
+            windSpeed = 2.0,
+            weatherMain = "Clouds",
+            weatherDescription = "",
+            rainProbability = 0
+        )
+        return recommend(
+            weather = neutralWeather,
+            allItems = allItems,
+            lockedItems = lockedItems,
+            preferredStyle = preferredStyle,
+            lastWornAtByItemId = lastWornAtByItemId,
+            excludeItemIds = excludeItemIds,
+            random = random
+        ).copy(
+            weatherAdvice = "",
+            bringUmbrella = false
         )
     }
 

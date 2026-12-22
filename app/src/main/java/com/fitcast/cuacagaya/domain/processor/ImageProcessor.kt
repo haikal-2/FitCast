@@ -4,8 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.net.Uri
+import android.os.Build
 import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
 import androidx.palette.graphics.Palette
@@ -105,29 +107,32 @@ class ImageProcessor(private val context: Context) {
                     onProgress(CutoutProgress(CutoutStage.DOWNLOADING_MODULE, percent))
                 }
 
-                if (!moduleReady) {
-                    failureReason = "Modul ML Kit belum berhasil diunduh. Pastikan koneksi internet aktif."
-                } else {
-                    onProgress(CutoutProgress(CutoutStage.SEGMENTING))
-                    val foreground = withTimeoutOrNull(25_000L) {
-                        segmentForeground(segmenter, originalBitmap)
+                // Always attempt ML Kit segmentation even if ModuleInstallClient was inconclusive,
+                // because Play Services may already have the module cached or resolve it on demand.
+                onProgress(CutoutProgress(CutoutStage.SEGMENTING))
+                val foreground = withTimeoutOrNull(25_000L) {
+                    segmentForeground(segmenter, originalBitmap)
+                }
+
+                if (foreground != null && hasSubstantialOpaqueSubject(foreground)) {
+                    val cutoutFile = File(previewDir, "cutout_$stamp.png")
+                    FileOutputStream(cutoutFile).use { out ->
+                        foreground.compress(Bitmap.CompressFormat.PNG, 92, out)
                     }
-                    if (foreground != null && hasSubstantialOpaqueSubject(foreground)) {
-                        val cutoutFile = File(previewDir, "cutout_$stamp.png")
-                        FileOutputStream(cutoutFile).use { out ->
-                            foreground.compress(Bitmap.CompressFormat.PNG, 92, out)
-                        }
-                        swatchesFromCutout = extractSwatchesFromOpaquePixels(foreground)
-                        cutoutPath = cutoutFile.absolutePath
-                        cutoutSucceeded = true
-                        if (foreground !== originalBitmap) foreground.recycle()
+                    swatchesFromCutout = extractSwatchesFromOpaquePixels(foreground)
+                    cutoutPath = cutoutFile.absolutePath
+                    cutoutSucceeded = true
+                    if (foreground !== originalBitmap) foreground.recycle()
+                } else {
+                    if (foreground != null && foreground !== originalBitmap) foreground.recycle()
+                    failureReason = if (!moduleReady) {
+                        "Modul AI Auto-Cut belum siap. Foto asli tetap bisa langsung kamu simpan, atau ketuk Ulangi Potong saat online."
                     } else {
-                        failureReason = "Subjek pakaian tidak terdeteksi jelas. Gunakan foto asli atau ulangi."
-                        if (foreground != null && foreground !== originalBitmap) foreground.recycle()
+                        "Subjek pakaian kurang kontras dengan latar. Foto asli siap disimpan, atau coba Ulangi Potong."
                     }
                 }
             } catch (_: Throwable) {
-                failureReason = "Pemotongan latar gagal diproses di perangkat ini."
+                failureReason = "Auto-Cut AI belum bisa memotong foto ini. Foto asli tetap siap kamu simpan."
             } finally {
                 runCatching { segmenter.close() }
             }
@@ -369,12 +374,42 @@ class ImageProcessor(private val context: Context) {
     }
 
     private fun decodeSampledBitmap(uri: Uri, maxSize: Int): Bitmap? {
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return null
+        // Path 1 (API 28+): Single-pass ImageDecoder handles HEIC/HEIF, WebP, EXIF rotation,
+        // Android Photo Picker URIs, and FileProvider camera URIs reliably in software ARGB_8888.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = true
+                    val srcW = info.size.width.coerceAtLeast(1)
+                    val srcH = info.size.height.coerceAtLeast(1)
+                    val ratio = minOf(maxSize.toFloat() / srcW, maxSize.toFloat() / srcH, 1f)
+                    if (ratio < 0.99f) {
+                        decoder.setTargetSize(
+                            (srcW * ratio).toInt().coerceAtLeast(1),
+                            (srcH * ratio).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) {
+                return ensureSoftwareArgb8888(decoded)
+            }
+        }
 
+        // Path 2 (Fallback for API 26-27 or non-standard content providers):
+        // Copy stream ONCE to a local temp file so bounds, decode, and EXIF never fail on one-shot URIs.
+        val tempFile = File(context.cacheDir, "decode_tmp_${System.currentTimeMillis()}.img")
+        return try {
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile).use { output -> input.copyTo(output) }
+                true
+            } ?: false
+            if (!copied || !tempFile.exists() || tempFile.length() == 0L) return null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
             val rawWidth = bounds.outWidth
             val rawHeight = bounds.outHeight
             if (rawWidth <= 0 || rawHeight <= 0) return null
@@ -388,27 +423,31 @@ class ImageProcessor(private val context: Context) {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return null
-
-            val oriented = applyExifOrientation(uri, sampled)
+            val sampled = BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts) ?: return null
+            val oriented = applyExifOrientationFile(tempFile, sampled)
             val scaled = createThumbnailBitmap(oriented, maxSize)
             if (scaled !== oriented) oriented.recycle()
-            scaled
+            ensureSoftwareArgb8888(scaled)
         } catch (_: Throwable) {
             null
+        } finally {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
         }
     }
 
-    private fun applyExifOrientation(uri: Uri, bitmap: Bitmap): Bitmap {
+    private fun ensureSoftwareArgb8888(bitmap: Bitmap): Bitmap {
+        if (bitmap.config == Bitmap.Config.ARGB_8888) return bitmap
+        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        bitmap.recycle()
+        return copy
+    }
+
+    private fun applyExifOrientationFile(file: File, bitmap: Bitmap): Bitmap {
         val orientation = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
-            }
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
         }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
 
         val matrix = Matrix()

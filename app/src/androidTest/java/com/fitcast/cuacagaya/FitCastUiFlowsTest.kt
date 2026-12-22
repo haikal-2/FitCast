@@ -49,31 +49,32 @@ class FitCastUiFlowsTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun onboardingGuide_canSkipOrFinishAndAuthSupportsGuestMode() {
-        var onboardingFinished by mutableStateOf(false)
-        var continuedAsGuest = false
+    fun authScreen_supportsGoogleAndFitCastLoginAndRegisterTabsWithoutGuestOption() {
+        var registerSubmittedEmail: String? = null
 
         composeRule.setContent {
             FitCastTheme {
-                if (!onboardingFinished) {
-                    OnboardingScreen(onFinish = { onboardingFinished = true })
-                } else {
-                    AuthScreen(
-                        authState = AuthUiState(),
-                        onSignInWithGoogle = {},
-                        onContinueAsGuest = { continuedAsGuest = true },
-                        onClearMessage = {}
-                    )
-                }
+                AuthScreen(
+                    authState = AuthUiState(isSessionReady = true),
+                    onSignInWithGoogle = {},
+                    onSignInWithEmail = { _, _ -> },
+                    onRegisterWithEmail = { _, email, _, _ -> registerSubmittedEmail = email },
+                    onClearMessage = {}
+                )
             }
         }
 
-        composeRule.onNodeWithText("Foto Pakaianmu").assertIsDisplayed()
-        composeRule.onNodeWithText("Lewati").performClick()
-
         composeRule.onNodeWithText("Masuk ke FitCast").assertIsDisplayed()
-        composeRule.onNodeWithText("Lanjut tanpa akun").performClick()
-        assertTrue(continuedAsGuest)
+        composeRule.onNodeWithText("Masuk dengan Google").assertIsDisplayed()
+        // Switch to Daftar tab
+        composeRule.onAllNodes(hasText("Daftar"))[0].performClick()
+        composeRule.onNodeWithText("Daftar Akun FitCast").assertIsDisplayed()
+        composeRule.onNodeWithText("Masukkan nama lengkapmu").performTextInput("Haikal")
+        composeRule.onNodeWithText("nama@email.com").performTextInput("haikal@fitcast.id")
+        composeRule.onNodeWithText("Minimal 6 karakter").performTextInput("rahasia123")
+        composeRule.onNodeWithText("Ulangi kata sandi").performTextInput("rahasia123")
+        composeRule.onNodeWithText("Daftar Sekarang").performScrollTo().assertIsEnabled().performClick()
+        assertEquals("haikal@fitcast.id", registerSubmittedEmail)
     }
 
     @Test

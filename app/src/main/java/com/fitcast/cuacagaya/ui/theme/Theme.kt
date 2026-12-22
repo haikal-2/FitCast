@@ -1,7 +1,9 @@
 package com.fitcast.cuacagaya.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -60,6 +62,26 @@ private val FitCastDarkExtendedColors = FitCastExtendedColors(
     successContainer = FitCastSuccessContainer
 )
 
+private val FitCastLightExtendedColors = FitCastExtendedColors(
+    obsidianChrome = Color(0xFFFFFFFF),
+    darkCardSurface = Color(0xFFFFFFFF),
+    elevatedSurface = Color(0xFFEDF2F4),
+    voltLime = Color(0xFFBCFF5E),
+    onVoltLime = Color(0xFF141817),
+    electricCobalt = Color(0xFF0366FF),
+    onElectricCobalt = Color(0xFFFFFFFF),
+    softIceTint = Color(0xFFEEF2FF),
+    onSoftIceTint = Color(0xFF141817),
+    laundryRed = Color(0xFFDC2626),
+    dangerText = Color(0xFFB91C1C),
+    softDangerTint = Color(0xFFFEE2E2),
+    garmentBackdrop = Color(0xFFF1F5F9),
+    mutedText = Color(0xFF525C58),
+    subtleBorder = Color(0xFFE2E8F0),
+    successGreen = Color(0xFF15803D),
+    successContainer = Color(0xFFDCFCE7)
+)
+
 val LocalFitCastColors = staticCompositionLocalOf { FitCastDarkExtendedColors }
 
 private val FitCastDarkColorScheme = darkColorScheme(
@@ -87,24 +109,54 @@ private val FitCastDarkColorScheme = darkColorScheme(
     onErrorContainer = FitCastDangerText
 )
 
+private val FitCastLightColorScheme = lightColorScheme(
+    primary = Color(0xFF436900),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFBCFF5E),
+    onPrimaryContainer = Color(0xFF141817),
+    secondary = Color(0xFF0366FF),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFEEF2FF),
+    onSecondaryContainer = Color(0xFF141817),
+    tertiary = Color(0xFF0366FF),
+    onTertiary = Color(0xFFFFFFFF),
+    background = Color(0xFFF5F7F9),
+    onBackground = Color(0xFF141817),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF141817),
+    surfaceVariant = Color(0xFFEDF2F4),
+    onSurfaceVariant = Color(0xFF525C58),
+    outline = Color(0xFFCBD5E1),
+    outlineVariant = Color(0xFFE2E8F0),
+    error = Color(0xFFDC2626),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF991B1B)
+)
+
 object FitCastTheme {
     val colors: FitCastExtendedColors
         @Composable get() = LocalFitCastColors.current
 }
 
+/**
+ * Automatically adapts between Light Mode and Dark Mode following the device's system theme.
+ */
 @Composable
 fun FitCastTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    // FitCast v1.0 enforces its high-contrast dark editorial palette (#141817 / #1E2322 / #BDFF5E).
     @Suppress("UNUSED_VARIABLE")
-    val ignored = darkTheme to dynamicColor
+    val ignored = dynamicColor
 
-    CompositionLocalProvider(LocalFitCastColors provides FitCastDarkExtendedColors) {
+    val extendedColors = if (darkTheme) FitCastDarkExtendedColors else FitCastLightExtendedColors
+    val colorScheme = if (darkTheme) FitCastDarkColorScheme else FitCastLightColorScheme
+
+    CompositionLocalProvider(LocalFitCastColors provides extendedColors) {
         MaterialTheme(
-            colorScheme = FitCastDarkColorScheme,
+            colorScheme = colorScheme,
             typography = FitCastTypography,
             content = content
         )

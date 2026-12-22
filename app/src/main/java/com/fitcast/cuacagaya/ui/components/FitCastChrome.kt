@@ -1,6 +1,16 @@
 package com.fitcast.cuacagaya.ui.components
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,14 +19,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +71,10 @@ import com.fitcast.cuacagaya.R
 import com.fitcast.cuacagaya.ui.theme.FitCastDimens
 import com.fitcast.cuacagaya.ui.theme.FitCastTheme
 import com.fitcast.cuacagaya.ui.theme.FitCastWordmarkTextStyle
+import com.fitcast.cuacagaya.ui.theme.LaundryRed
+import com.fitcast.cuacagaya.ui.theme.ObsidianDark
+import com.fitcast.cuacagaya.ui.theme.PureWhite
+import com.fitcast.cuacagaya.ui.theme.VoltLime
 
 enum class FitCastTab(
     val route: String,
@@ -128,6 +146,7 @@ fun FitCastTopBar(
                         border = BorderStroke(1.dp, colors.subtleBorder),
                         modifier = Modifier
                             .heightIn(min = FitCastDimens.MinTouchTarget)
+                            .coachmarkTarget(CoachmarkTarget.LOCATION_PILL)
                             .clip(RoundedCornerShape(FitCastDimens.RadiusCard))
                             .clickable(role = Role.Button, onClick = onLocationClick)
                             .semantics { contentDescription = pillCd }
@@ -163,6 +182,7 @@ fun FitCastTopBar(
                 }
 
                 Row(
+                    modifier = Modifier.coachmarkTarget(CoachmarkTarget.TOPBAR_ACTIONS),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -236,8 +256,9 @@ private fun TopBarCircleIconButton(
 }
 
 /**
- * Permanent docked bottom navigation bar that never overlaps screen content
- * and always displays labels for all 4 destinations: Beranda, Studio, Lemari, Cucian.
+ * Floating dark pill ("floating notch") bottom navigation bar.
+ * Active tab expands smoothly into a Volt Lime pill with icon + dark bold label;
+ * inactive tabs show muted icons with full 48dp touch targets and red Laundry badge.
  */
 @Composable
 fun FitCastBottomNavBar(
@@ -246,20 +267,28 @@ fun FitCastBottomNavBar(
     laundryCount: Int,
     modifier: Modifier = Modifier
 ) {
-    val colors = FitCastTheme.colors
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = colors.darkCardSurface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.navigationBarsPadding()) {
-            HorizontalDivider(color = colors.subtleBorder)
+        Surface(
+            shape = CircleShape,
+            color = ObsidianDark,
+            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.08f)),
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = FitCastDimens.Grid1, vertical = FitCastDimens.Grid1)
+                    .padding(horizontal = 8.dp)
                     .selectableGroup(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FitCastTab.entries.forEach { tab ->
@@ -271,66 +300,93 @@ fun FitCastBottomNavBar(
                     } else {
                         ""
                     }
+                    val targetKey = when (tab) {
+                        FitCastTab.HOME -> CoachmarkTarget.NAV_HOME
+                        FitCastTab.STUDIO -> CoachmarkTarget.NAV_STUDIO
+                        FitCastTab.WARDROBE -> CoachmarkTarget.NAV_WARDROBE
+                        FitCastTab.LAUNDRY -> CoachmarkTarget.NAV_LAUNDRY
+                    }
 
-                    Column(
+                    val pillBg by animateColorAsState(
+                        targetValue = if (isSelected) VoltLime else Color.Transparent,
+                        animationSpec = tween(220),
+                        label = "floatingTabBg"
+                    )
+                    val iconTint by animateColorAsState(
+                        targetValue = if (isSelected) ObsidianDark else PureWhite.copy(alpha = 0.65f),
+                        animationSpec = tween(220),
+                        label = "floatingTabIconTint"
+                    )
+
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = FitCastDimens.MinTouchTarget)
-                            .clip(RoundedCornerShape(FitCastDimens.RadiusCard))
+                            .defaultMinSize(minWidth = FitCastDimens.MinTouchTarget, minHeight = 52.dp)
+                            .coachmarkTarget(targetKey)
+                            .clip(CircleShape)
+                            .background(pillBg)
                             .selectable(
                                 selected = isSelected,
                                 onClick = { onTabSelected(tab) },
                                 role = Role.Tab
                             )
                             .semantics { contentDescription = "$label$badgeCd" }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isSelected) colors.voltLime else Color.Transparent
+                            .animateContentSize(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
                                 )
-                                .padding(horizontal = 14.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                            )
+                            .padding(horizontal = if (isSelected) 18.dp else 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = null,
-                                tint = if (isSelected) colors.onVoltLime else colors.mutedText,
-                                modifier = Modifier.size(20.dp)
+                                tint = iconTint,
+                                modifier = Modifier.size(22.dp)
                             )
                             if (badgeCount > 0) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .offset(x = 10.dp, y = (-4).dp)
+                                        .offset(x = 8.dp, y = (-6).dp)
                                         .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
                                         .clip(CircleShape)
-                                        .background(colors.laundryRed)
+                                        .background(LaundryRed)
+                                        .border(1.5.dp, if (isSelected) VoltLime else ObsidianDark, CircleShape)
                                         .padding(horizontal = 4.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = if (badgeCount > 9) "9+" else badgeCount.toString(),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onError,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = PureWhite,
                                         maxLines = 1
                                     )
                                 }
                             }
                         }
 
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) colors.voltLime else colors.mutedText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        AnimatedVisibility(
+                            visible = isSelected,
+                            enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),
+                            exit = fadeOut(tween(120)) + shrinkHorizontally(tween(180))
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ObsidianDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

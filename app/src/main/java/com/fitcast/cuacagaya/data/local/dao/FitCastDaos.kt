@@ -9,6 +9,7 @@ import androidx.room.Transaction
 import androidx.room.Update
 import com.fitcast.cuacagaya.data.local.entity.OwnerIds
 import com.fitcast.cuacagaya.data.local.entity.SavedOutfitEntity
+import com.fitcast.cuacagaya.data.local.entity.UserAccountEntity
 import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
 import com.fitcast.cuacagaya.data.local.entity.WearLogEntity
 import com.fitcast.cuacagaya.data.local.entity.WeatherCacheEntity
@@ -136,4 +137,19 @@ interface WeatherDao {
 
     @Query("DELETE FROM weather_cache")
     suspend fun clearWeatherCache()
+}
+
+@Dao
+interface UserAccountDao {
+    @Query("SELECT * FROM user_accounts WHERE LOWER(email) = LOWER(:email) LIMIT 1")
+    suspend fun getByEmail(email: String): UserAccountEntity?
+
+    @Query("SELECT * FROM user_accounts WHERE uid = :uid LIMIT 1")
+    suspend fun getByUid(uid: String): UserAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(account: UserAccountEntity)
+
+    @Query("DELETE FROM user_accounts WHERE uid = :uid")
+    suspend fun deleteByUid(uid: String)
 }

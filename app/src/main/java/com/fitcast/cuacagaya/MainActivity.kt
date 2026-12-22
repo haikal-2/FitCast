@@ -9,20 +9,34 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import com.fitcast.cuacagaya.ui.auth.AuthViewModel
 import com.fitcast.cuacagaya.ui.home.HomeViewModel
 import com.fitcast.cuacagaya.ui.navigation.FitCastAppRoot
 import com.fitcast.cuacagaya.ui.theme.FitCastTheme
 import com.fitcast.cuacagaya.ui.wardrobe.WardrobeViewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         val container = (application as FitCastApplication).container
+
+        var isPrefsReady = false
+        splashScreen.setKeepOnScreenCondition { !isPrefsReady }
+        lifecycleScope.launch {
+            try {
+                container.userPreferences.preferences.first()
+            } finally {
+                isPrefsReady = true
+            }
+        }
 
         val authViewModel = ViewModelProvider(this, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")

@@ -1,3 +1,325 @@
 <resources>
     <string name="app_name">FitCast</string>
+
+    <!-- Navigasi Bawah -->
+    <string name="nav_home">Beranda</string>
+    <string name="nav_studio">Studio</string>
+    <string name="nav_wardrobe">Lemari</string>
+    <string name="nav_laundry">Cucian</string>
+    <string name="nav_laundry_badge_cd">%1$d item perlu dicuci</string>
+
+    <!-- Top Bar & Aksi Umum -->
+    <string name="topbar_brand">FITCAST</string>
+    <string name="topbar_choose_city">Pilih Kota</string>
+    <string name="topbar_city_temp">%1$s • %2$d°C</string>
+    <string name="topbar_location_cd">Lokasi cuaca %1$s. Ketuk untuk memilih kota atau memperbarui lokasi.</string>
+    <string name="topbar_location_empty_cd">Belum ada lokasi cuaca. Ketuk untuk memilih kota atau gunakan lokasi perangkat.</string>
+    <string name="topbar_notifications_cd">Ringkasan notifikasi</string>
+    <string name="topbar_notifications_unread_cd">Ringkasan notifikasi, ada pembaruan</string>
+    <string name="topbar_profile_cd">Profil dan Pengaturan</string>
+
+    <!-- Tombol & Dialog Umum -->
+    <string name="action_retry">Coba Lagi</string>
+    <string name="action_choose_city">Pilih Kota</string>
+    <string name="action_add_item">Tambah Pakaian</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_close">Tutup</string>
+    <string name="action_back">Kembali</string>
+    <string name="action_undo">Batalkan</string>
+    <string name="action_see_all">Lihat Semua</string>
+    <string name="action_shuffle">Acak</string>
+    <string name="action_wear_today">Pakai Outfit Hari Ini</string>
+    <string name="action_wear_short">Pakai</string>
+    <string name="action_open_settings">Buka Pengaturan</string>
+    <string name="action_use_location">Gunakan Lokasi Saat Ini</string>
+
+    <!-- State Umum (Loading, Empty, Error, Offline) -->
+    <string name="state_loading">Memuat data…</string>
+    <string name="state_loading_weather">Memperbarui cuaca…</string>
+    <string name="state_offline_title">Sedang offline</string>
+    <string name="state_offline_subtitle">Menampilkan data terakhir yang tersimpan di perangkat.</string>
+    <string name="state_weather_empty_title">Cuaca belum diatur</string>
+    <string name="state_weather_empty_subtitle">Pilih kota atau izinkan akses lokasi perkiraan untuk mendapatkan rekomendasi outfit sesuai cuaca.</string>
+    <string name="state_weather_error_title">Gagal memuat cuaca</string>
+    <string name="state_weather_error_subtitle">Periksa koneksi internetmu atau pilih kota secara manual.</string>
+
+    <!-- Kategori & Status Pakaian -->
+    <string name="category_all">Semua</string>
+    <string name="category_top">Atasan</string>
+    <string name="category_outer">Outer</string>
+    <string name="category_bottom">Bawahan</string>
+    <string name="category_shoes">Sepatu</string>
+    <string name="category_accessory">Aksesoris</string>
+
+    <string name="warmth_light">Ringan</string>
+    <string name="warmth_medium">Sedang</string>
+    <string name="warmth_heavy">Tebal</string>
+
+    <string name="style_all">Semua Gaya</string>
+    <string name="style_casual">Casual</string>
+    <string name="style_formal">Formal</string>
+    <string name="style_sport">Sport</string>
+
+    <string name="status_clean">Bersih</string>
+    <string name="status_laundry">Dicuci</string>
+    <string name="wear_count_ratio">Pakai %1$d/%2$d</string>
+    <string name="garment_menu_cd">Menu opsi untuk %1$s</string>
+    <string name="garment_photo_cd">Foto %1$s</string>
+    <string name="garment_placeholder_cd">Belum ada foto pakaian</string>
+
+    <!-- Beranda -->
+    <string name="home_stats_title">Statistik Lemari</string>
+    <string name="home_stat_total">Total</string>
+    <string name="home_stat_ready">Bersih</string>
+    <string name="home_stat_laundry">Cucian</string>
+    <string name="home_stat_unit">%1$d item</string>
+    <string name="home_rec_title">Rekomendasi Hari Ini</string>
+    <string name="home_rec_edit_mix">Atur di Studio</string>
+    <string name="home_empty_wardrobe_title">Lemari masih kosong</string>
+    <string name="home_empty_wardrobe_subtitle">Tambahkan minimal 1 Atasan, 1 Bawahan, dan 1 Sepatu agar FitCast bisa menyusun outfit harianmu.</string>
+    <string name="home_incomplete_wardrobe_title">Lengkapi koleksi lemari</string>
+    <string name="home_all_dirty_title">Semua pakaian sedang di cucian</string>
+    <string name="home_all_dirty_subtitle">Tandai cucian yang sudah bersih untuk mendapatkan rekomendasi outfit baru.</string>
+    <string name="home_open_laundry">Buka Cucian</string>
+    <string name="home_umbrella_title">Siapkan payung atau jaket hujan</string>
+    <string name="home_weather_updated">Diperbarui %1$s</string>
+
+    <!-- Studio -->
+    <string name="studio_title">Mix &amp; Match Studio</string>
+    <string name="studio_empty_title">Belum ada pakaian untuk dipadukan</string>
+    <string name="studio_empty_subtitle">Tambahkan pakaian ke lemarimu terlebih dahulu agar bisa mencampur padanan di Studio.</string>
+    <string name="studio_palette_title">Palet Warna Padanan</string>
+    <string name="studio_quick_swap_title">Ganti Item per Slot</string>
+    <string name="studio_lock_cd">Kunci slot %1$s</string>
+    <string name="studio_unlock_cd">Buka kunci slot %1$s</string>
+    <string name="studio_favorite_cd">Simpan padanan ke favorit</string>
+    <string name="studio_unfavorite_cd">Hapus padanan dari favorit</string>
+
+    <!-- Lemari -->
+    <string name="wardrobe_title">Lemari Digital</string>
+    <string name="wardrobe_item_count">%1$d item</string>
+    <string name="wardrobe_search_hint">Cari nama, warna, atau gaya…</string>
+    <string name="wardrobe_sort_cd">Urutkan pakaian</string>
+    <string name="wardrobe_filter_cd">Filter status cucian</string>
+    <string name="wardrobe_clear_search_cd">Hapus pencarian</string>
+    <string name="wardrobe_add_fab_cd">Tambah pakaian baru</string>
+    <string name="wardrobe_empty_title">Lemari masih kosong</string>
+    <string name="wardrobe_empty_subtitle">Foto pakaian pertamamu untuk mulai membangun lemari digital.</string>
+    <string name="wardrobe_search_empty_title">Pakaian tidak ditemukan</string>
+    <string name="wardrobe_search_empty_subtitle">Ubah kata kunci pencarian atau pilih kategori lain.</string>
+    <string name="wardrobe_delete_confirm_title">Hapus pakaian?</string>
+    <string name="wardrobe_delete_confirm_body">%1$s dan foto lokalnya akan dihapus permanen dari perangkat.</string>
+    <string name="wardrobe_mark_laundry">Pindahkan ke Cucian</string>
+    <string name="wardrobe_mark_clean">Tandai Bersih</string>
+
+    <!-- Cucian -->
+    <string name="laundry_title">Cucian</string>
+    <string name="laundry_subtitle">Pantau pakaian yang mencapai batas pakai</string>
+    <string name="laundry_wash_all">Cuci Semua</string>
+    <string name="laundry_mark_done">Selesai Cuci</string>
+    <string name="laundry_queue_title">Antrean Cucian</string>
+    <string name="laundry_waiting_count">%1$d menunggu</string>
+    <string name="laundry_empty_title">Tidak ada antrean cucian</string>
+    <string name="laundry_empty_subtitle">Pakaian yang mencapai batas pakai akan otomatis masuk ke sini.</string>
+    <string name="laundry_filter_all">Semua</string>
+    <string name="laundry_filter_priority">Prioritas</string>
+    <string name="laundry_filter_heavy">Bahan Tebal</string>
+    <string name="laundry_recent_title">Baru Saja Dicuci</string>
+    <string name="laundry_ready_label">Bersih</string>
+
+    <!-- Dialog Kota & Notifikasi -->
+    <string name="city_dialog_title">Pilih Lokasi Cuaca</string>
+    <string name="city_dialog_subtitle">Gunakan lokasi perkiraan atau cari nama kota.</string>
+    <string name="city_dialog_manual_hint">Cari nama kota (min. 2 huruf)</string>
+    <string name="city_dialog_searching">Mencari kota…</string>
+    <string name="city_dialog_no_results">Kota tidak ditemukan. Coba nama lain.</string>
+    <string name="notif_dialog_title">Ringkasan Harian</string>
+    <string name="notif_dialog_no_weather">Data cuaca belum tersedia. Pilih kota terlebih dahulu.</string>
+    <string name="notif_toggle_label">Aktifkan notifikasi ringkasan</string>
+    <string name="notif_toggle_subtitle">Dapatkan saran outfit harian sesuai cuaca</string>
+    <string name="notif_time_label">Jam pengingat</string>
+    <string name="notif_hour_minus_cd">Kurangi jam</string>
+    <string name="notif_hour_plus_cd">Tambah jam</string>
+    <string name="notif_minute_toggle_cd">Ubah menit</string>
+    <string name="notif_permission_denied">Izin notifikasi ditolak. Aktifkan di Pengaturan perangkat.</string>
+
+    <!-- Petunjuk Pertama Kali (Studio & Cucian) -->
+    <string name="hint_studio_title">Tips Studio</string>
+    <string name="hint_studio_body">Ketuk kartu slot untuk mengganti item, kunci slot agar tidak ikut teracak, lalu simpan ke favorit atau langsung pakai.</string>
+    <string name="hint_laundry_title">Tips Cucian</string>
+    <string name="hint_laundry_body">Setiap kali kamu memakai outfit, hitungan pakai bertambah 1x/hari. Saat mencapai batas, item otomatis masuk ke sini.</string>
+    <string name="hint_dismiss">Mengerti</string>
+    <string name="studio_slot_empty">Belum ada item bersih</string>
+    <string name="studio_favorites_count">%1$d favorit tersimpan</string>
+
+    <!-- Tambah & Edit Pakaian -->
+    <string name="add_item_title">Tambah Pakaian</string>
+    <string name="edit_item_title">Edit Pakaian</string>
+    <string name="add_item_reset">Reset</string>
+    <string name="add_item_photo_title">Foto Pakaian</string>
+    <string name="add_item_photo_subtitle">Ambil foto dengan kamera atau pilih dari galeri</string>
+    <string name="add_item_camera">Kamera</string>
+    <string name="add_item_gallery">Galeri</string>
+    <string name="add_item_upload_prompt">Ketuk untuk pilih foto pakaian</string>
+    <string name="add_item_upload_hint">Gunakan latar kontras agar pemotongan lebih rapi</string>
+    <string name="add_item_preview_before">Sebelum</string>
+    <string name="add_item_preview_after">Sesudah</string>
+    <string name="add_item_retry_cutout">Ulangi Potong</string>
+    <string name="add_item_use_original">Pakai Foto Asli</string>
+    <string name="add_item_use_cutout">Pakai Hasil Potong</string>
+    <string name="add_item_change_photo">Ganti Foto</string>
+    <string name="add_item_remove_photo">Hapus Foto</string>
+    <string name="add_item_fullscreen_cd">Lihat foto layar penuh</string>
+    <string name="add_item_mlkit_checking">Memeriksa modul pemotong latar…</string>
+    <string name="add_item_mlkit_downloading">Mengunduh modul ML Kit (%1$d%%)…</string>
+    <string name="add_item_mlkit_segmenting">Memotong latar belakang…</string>
+    <string name="add_item_mlkit_done">Latar berhasil dipotong</string>
+    <string name="add_item_mlkit_original_active">Menggunakan foto asli</string>
+    <string name="add_item_mlkit_failed">Pemotongan latar gagal. Kamu bisa mencoba lagi atau memakai foto asli.</string>
+    <string name="add_item_color_title">Warna Pakaian</string>
+    <string name="add_item_color_subtitle">Diambil dari piksel pakaian, bisa dikoreksi manual</string>
+    <string name="add_item_color_empty">Pilih foto terlebih dahulu atau tambah warna manual.</string>
+    <string name="add_item_color_custom">Kustom</string>
+    <string name="add_item_color_dialog_title">Pilih Warna Manual</string>
+    <string name="add_item_color_name_label">Nama Warna</string>
+    <string name="add_item_color_hex_label">Kode Hex (#RRGGBB)</string>
+    <string name="add_item_name_label">Nama Pakaian</string>
+    <string name="add_item_name_hint">Contoh: Kemeja Putih Lengan Panjang</string>
+    <string name="add_item_category_label">Kategori Pakaian</string>
+    <string name="add_item_warmth_label">Tingkat Kehangatan</string>
+    <string name="add_item_rain_label">Cocok dipakai saat hujan</string>
+    <string name="add_item_rain_subtitle">Diprioritaskan saat peluang hujan >= 50%</string>
+    <string name="add_item_wear_limit_label">Batas Pakai Sebelum Dicuci</string>
+    <string name="add_item_wear_limit_subtitle">Masuk antrean cucian otomatis setelah mencapai batas</string>
+    <string name="add_item_wear_minus_cd">Kurangi batas pakai</string>
+    <string name="add_item_wear_plus_cd">Tambah batas pakai</string>
+    <string name="add_item_style_label">Gaya Pakaian (opsional)</string>
+    <string name="add_item_save_cta">Simpan ke Lemari</string>
+    <string name="add_item_update_cta">Simpan Perubahan</string>
+    <string name="add_item_saving">Menyimpan…</string>
+    <string name="add_item_validation_hint">Lengkapi foto, nama, dan kategori untuk menyimpan.</string>
+    <string name="add_item_success_title">Pakaian Tersimpan</string>
+    <string name="add_item_success_body">%1$s sudah masuk ke lemari digitalmu.</string>
+    <string name="add_item_view_wardrobe">Lihat di Lemari</string>
+    <string name="add_item_add_another">Tambah Lagi</string>
+    <string name="add_item_camera_permission_denied">Izin kamera ditolak. Membuka galeri sebagai alternatif.</string>
+
+    <!-- Panduan Pengguna Baru (3 Slide) -->
+    <string name="onboarding_skip">Lewati</string>
+    <string name="onboarding_next">Lanjut</string>
+    <string name="onboarding_start">Mulai Sekarang</string>
+    <string name="onboarding_slide1_title">Foto Pakaianmu</string>
+    <string name="onboarding_slide1_body">Ambil foto dari kamera atau galeri. FitCast memotong latar belakang langsung di perangkat dan menyimpan fotomu secara lokal.</string>
+    <string name="onboarding_slide2_title">Dapatkan Rekomendasi</string>
+    <string name="onboarding_slide2_body">Terima saran padanan pakaian harian yang disesuaikan dengan suhu, peluang hujan, dan koleksi pakaian bersihmu.</string>
+    <string name="onboarding_slide3_title">Pantau Cucian</string>
+    <string name="onboarding_slide3_body">Catat outfit yang dipakai sekali sehari. Pakaian yang mencapai batas pakai otomatis masuk ke antrean cucian.</string>
+
+    <!-- Layar Masuk & Akun -->
+    <string name="auth_title">Masuk ke FitCast</string>
+    <string name="auth_subtitle">Masuk dengan Google untuk memisahkan lemari per akun, atau lanjut tanpa akun terlebih dahulu. Data tamu akan otomatis dipindahkan saat kamu masuk nanti.</string>
+    <string name="auth_google_cta">Masuk dengan Google</string>
+    <string name="auth_guest_cta">Lanjut tanpa akun</string>
+    <string name="auth_signing_in">Menghubungkan akun Google…</string>
+    <string name="auth_privacy_note">Foto pakaianmu tetap tersimpan 100% di perangkat ini dan tidak pernah diunggah ke server.</string>
+
+    <!-- Checklist Mulai Cepat di Beranda -->
+    <string name="checklist_title">Checklist Mulai Cepat</string>
+    <string name="checklist_subtitle">Tambahkan 3 item dasar ini untuk mengaktifkan rekomendasi outfit harian.</string>
+    <string name="checklist_step_top">Tambah 1 Atasan</string>
+    <string name="checklist_step_bottom">Tambah 1 Bawahan</string>
+    <string name="checklist_step_shoes">Tambah 1 Sepatu</string>
+
+    <!-- Profil & Tentang -->
+    <string name="profile_title">Profil &amp; Pengaturan</string>
+    <string name="profile_guest_name">Pengguna Tamu</string>
+    <string name="profile_guest_subtitle">Mode tanpa akun • Data tersimpan lokal</string>
+    <string name="profile_signed_in_badge">Akun Google Aktif</string>
+    <string name="profile_section_account">Akun &amp; Data</string>
+    <string name="profile_section_app">Aplikasi &amp; Privasi</string>
+    <string name="profile_sign_out">Keluar dari Akun</string>
+    <string name="profile_delete_account">Hapus Akun</string>
+    <string name="profile_delete_local">Hapus Semua Data Lokal</string>
+    <string name="profile_repeat_guide">Ulangi Panduan Pengguna</string>
+    <string name="profile_notification_settings">Jadwal Ringkasan Harian</string>
+    <string name="profile_privacy_policy">Kebijakan Privasi</string>
+    <string name="profile_delete_account_web">Permintaan Hapus Akun (Web)</string>
+    <string name="profile_about_title">Tentang FitCast</string>
+    <string name="profile_about_body">FitCast (CuacaGaya) v1.0 membantu kamu mengelola lemari digital, memadukan outfit harian sesuai cuaca, dan memantau cucian.\n\nTransparansi Data:\n• Foto pakaian &amp; daftar lemari disimpan 100% di perangkat dan tidak pernah diunggah.\n• Akun Google dikelola melalui Firebase Authentication (nama, email, UID).\n• Koordinat lokasi perkiraan atau nama kota dikirim ke OpenWeatherMap API untuk mengambil cuaca.\n• Pemotongan latar belakang diproses di perangkat melalui ML Kit.\n• Laporan error &amp; crash teknis dikirim ke Firebase Crashlytics pada versi rilis untuk menjaga stabilitas aplikasi.</string>
+    <string name="profile_sign_out_confirm_title">Keluar dari akun?</string>
+    <string name="profile_sign_out_confirm_body">Kamu akan kembali ke mode tamu. Data milik akun Google tetap tersimpan lokal dan bisa diakses lagi saat kamu masuk kembali.</string>
+    <string name="profile_delete_account_confirm_title">Hapus akun permanen?</string>
+    <string name="profile_delete_account_confirm_body">Akun Firebase serta seluruh pakaian, foto lokal, outfit, dan riwayat pakai milik akun ini akan dihapus permanen dan tidak bisa dikembalikan.</string>
+    <string name="profile_delete_local_confirm_title">Hapus semua data lokal?</string>
+    <string name="profile_delete_local_confirm_body">Seluruh pakaian, foto lokal, padanan tersimpan, riwayat pakai, dan cache cuaca pada profil aktif ini akan dihapus dari perangkat.</string>
+    <string name="profile_privacy_url">https://fitcast-46faf.web.app/privacy-policy.html</string>
+    <string name="profile_delete_account_url">https://fitcast-46faf.web.app/delete-account.html</string>
+    <string name="profile_notification_off">Nonaktif</string>
+
+    <!-- Label & Pesan Tambahan (Fase 7 String Resources Cleanup) -->
+    <string name="home_rec_badge_label">REKOMENDASI CUACA</string>
+    <string name="home_weather_tag_rain">HUJAN RINGAN</string>
+    <string name="home_weather_tag_hot">CERAH TERIK</string>
+    <string name="home_weather_tag_cool">SEJUK</string>
+    <string name="home_weather_tag_cloudy">BERAWAN</string>
+    <string name="home_weather_headline_rain">Potensi Hujan</string>
+    <string name="home_weather_headline_hot">Cerah Terik</string>
+    <string name="home_weather_headline_cool">Udara Sejuk</string>
+    <string name="home_weather_headline_cloudy">Berawan Nyaman</string>
+    <string name="home_footer_trait_rain">Ringan &amp; Tahan Gerimis</string>
+    <string name="home_footer_trait_hot">Adem &amp; Menyerap Keringat</string>
+    <string name="home_footer_trait_mild">Seimbang &amp; Nyaman</string>
+    <string name="home_footer_match">Sesuai %1$d°C • %2$s</string>
+    <string name="home_primary_pick">Pilihan Utama</string>
+    <string name="home_alert_rain_title">Siapkan Payung!</string>
+    <string name="home_alert_hot_title">Cuaca Terik Hari Ini!</string>
+    <string name="home_alert_mild_title">Udara Nyaman untuk Layering</string>
+    <string name="home_item_missing">Belum ada item</string>
+    <string name="home_stat_pcs">pcs</string>
+    <string name="city_search_fallback_btn">Cari cuaca \"%1$s\"</string>
+    <string name="city_active_label">%1$s (Aktif)</string>
+    <string name="notif_laundry_waiting_info">%1$d pakaian sedang berada di antrean cucian.</string>
+
+    <string name="wardrobe_header_caps">LEMARI</string>
+    <string name="wardrobe_item_count_caps">%1$d ITEM</string>
+    <string name="wardrobe_banner_added_prefix">Pakaian baru ditambahkan</string>
+    <string name="wardrobe_banner_added_suffix"> ke koleksi \'%1$s\'</string>
+    <string name="wardrobe_badge_auto">AUTO</string>
+    <string name="wardrobe_badge_new">BARU</string>
+    <string name="wardrobe_badge_new_clean">BARU • BERSIH</string>
+    <string name="wardrobe_badge_clean_caps">BERSIH</string>
+    <string name="wardrobe_badge_laundry_caps">LAUNDRY</string>
+    <string name="wardrobe_ai_banner_title">ML Kit Auto-Cut</string>
+    <string name="wardrobe_ai_banner_badge">AI</string>
+    <string name="wardrobe_ai_banner_subtitle">Hapus latar &amp; deteksi warna otomatis</string>
+    <string name="wardrobe_ai_banner_cta">+ Tambah</string>
+    <string name="wardrobe_color_neutral">Netral</string>
+    <string name="wardrobe_sort_recent">Terbaru</string>
+    <string name="wardrobe_sort_laundry">Status Cucian</string>
+    <string name="wardrobe_sort_worn">Sering Dipakai</string>
+    <string name="wardrobe_sort_name">Nama A-Z</string>
+    <string name="wardrobe_filter_all_status">Semua Status</string>
+    <string name="wardrobe_filter_clean_only">Hanya Bersih</string>
+    <string name="wardrobe_filter_laundry_only">Perlu Cucian</string>
+    <string name="wardrobe_toast_sort">Urutan: %1$s</string>
+    <string name="wardrobe_toast_filter">Filter: %1$s</string>
+    <string name="wardrobe_toast_moved_laundry">%1$s dipindahkan ke Cucian</string>
+    <string name="wardrobe_toast_marked_clean">%1$s ditandai Bersih</string>
+    <string name="wardrobe_toast_deleted">%1$s dihapus dari lemari</string>
+
+    <string name="laundry_status_urgent">PERLU TINDAKAN SEGERA</string>
+    <string name="laundry_status_all_clean">SEMUA PAKAIAN BERSIH</string>
+    <string name="laundry_waiting_pill">%1$d Item Menunggu</string>
+    <string name="laundry_recent_done_pill">%1$d Selesai</string>
+    <string name="laundry_history_expand">Riwayat</string>
+    <string name="laundry_history_collapse">Ringkas</string>
+    <string name="laundry_limit_reached">Batas pakai tercapai (%1$dx / %2$dx)</string>
+    <string name="laundry_marking_clean">Menandai bersih…</string>
+    <string name="laundry_done_confirm">Bersih!</string>
+    <string name="laundry_ready_to_wear">Siap Pakai</string>
+    <string name="laundry_toast_item_washed">%1$s selesai dicuci &amp; siap dipakai</string>
+    <string name="laundry_toast_all_washed">Semua cucian selesai dicuci</string>
 </resources>

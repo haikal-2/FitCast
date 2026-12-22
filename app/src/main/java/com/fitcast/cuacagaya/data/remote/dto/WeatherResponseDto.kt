@@ -28,3 +28,11 @@ data class WindDto(
 data class CloudsDto(
     @SerializedName("all") val all: Int?
 )
+
+data class GeoCityDto(
+    @SerializedName("name") val name: String?,
+    @SerializedName("lat") val lat: Double?,
+    @SerializedName("lon") val lon: Double?,
+    @SerializedName("country") val country: String?,
+    @SerializedName("state") val state: String?
+)

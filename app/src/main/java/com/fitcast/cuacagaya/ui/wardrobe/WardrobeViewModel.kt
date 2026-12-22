@@ -4,20 +4,26 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitcast.cuacagaya.data.local.entity.ColorTone
-import com.fitcast.cuacagaya.data.local.entity.WardrobeCategory
+import com.fitcast.cuacagaya.data.local.entity.OwnerIds
 import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
+import com.fitcast.cuacagaya.data.preferences.UserPreferencesRepository
 import com.fitcast.cuacagaya.data.repository.WardrobeRepository
+import com.fitcast.cuacagaya.domain.processor.CutoutStage
 import com.fitcast.cuacagaya.domain.processor.DetectedColorSwatch
 import com.fitcast.cuacagaya.domain.processor.ImageProcessor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 enum class MlScanPhase {
     EMPTY,
@@ -27,13 +33,27 @@ enum class MlScanPhase {
 
 data class AddItemScanUiState(
     val phase: MlScanPhase = MlScanPhase.EMPTY,
+    val cutoutStage: CutoutStage? = null,
+    val downloadPercent: Int = 0,
     val sourceUri: Uri? = null,
+    val originalPreviewPath: String? = null,
     val cutoutPreviewPath: String? = null,
-    val scanProgressPercent: Int = 0,
-    val resolutionLabel: String = "1024 × 1024 px",
-    val backgroundRemoved: Boolean = false,
-    val showExtractedToast: Boolean = false
-)
+    val existingImagePath: String? = null,
+    val cutoutSucceeded: Boolean = false,
+    val useOriginalPhoto: Boolean = false,
+    val resolutionLabel: String = "",
+    val errorMessage: String? = null
+) {
+    val hasAnyPhoto: Boolean
+        get() = sourceUri != null || !originalPreviewPath.isNullOrBlank() || !existingImagePath.isNullOrBlank()
+
+    val activePreviewPath: String?
+        get() = when {
+            !useOriginalPhoto && !cutoutPreviewPath.isNullOrBlank() -> cutoutPreviewPath
+            !originalPreviewPath.isNullOrBlank() -> originalPreviewPath
+            else -> existingImagePath
+        }
+}
 
 data class RecentlyAddedHighlight(
     val itemId: Long,
@@ -41,24 +61,32 @@ data class RecentlyAddedHighlight(
     val category: String
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class WardrobeViewModel(
     private val repository: WardrobeRepository,
+    private val userPreferences: UserPreferencesRepository,
     private val imageProcessor: ImageProcessor
 ) : ViewModel() {
 
-    val allItems: StateFlow<List<WardrobeItemEntity>> = repository.allItems
+    val activeOwnerId: StateFlow<String> = userPreferences.activeOwnerId
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OwnerIds.GUEST)
+
+    val allItems: StateFlow<List<WardrobeItemEntity>> = userPreferences.activeOwnerId
+        .flatMapLatest { ownerId -> repository.observeAllItems(ownerId) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val draftItems: StateFlow<List<WardrobeItemEntity>> = repository.draftItems
+    val dirtyItems: StateFlow<List<WardrobeItemEntity>> = userPreferences.activeOwnerId
+        .flatMapLatest { ownerId -> repository.observeDirtyItems(ownerId) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val dirtyItems: StateFlow<List<WardrobeItemEntity>> = repository.dirtyItems
+    val recentlyWashedItems: StateFlow<List<WardrobeItemEntity>> = userPreferences.activeOwnerId
+        .flatMapLatest { ownerId -> repository.observeRecentlyWashedItems(ownerId) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _isProcessingImage = MutableStateFlow(false)
     val isProcessingImage: StateFlow<Boolean> = _isProcessingImage.asStateFlow()
 
-    private val _detectedSwatches = MutableStateFlow(DEFAULT_PALETTE_SWATCHES)
+    private val _detectedSwatches = MutableStateFlow<List<DetectedColorSwatch>>(emptyList())
     val detectedSwatches: StateFlow<List<DetectedColorSwatch>> = _detectedSwatches.asStateFlow()
 
     private val _scanState = MutableStateFlow(AddItemScanUiState())
@@ -67,9 +95,31 @@ class WardrobeViewModel(
     private val _recentlyAdded = MutableStateFlow<RecentlyAddedHighlight?>(null)
     val recentlyAdded: StateFlow<RecentlyAddedHighlight?> = _recentlyAdded.asStateFlow()
 
+    private var cachedCutoutSwatches: List<DetectedColorSwatch> = emptyList()
+    private var cachedOriginalSwatches: List<DetectedColorSwatch> = emptyList()
     private var scanJob: Job? = null
 
-    fun startPhotoScan(uri: Uri?, removeBg: Boolean = true) {
+    suspend fun getItemById(itemId: Long): WardrobeItemEntity? = repository.getItemById(itemId)
+
+    fun seedScanStateForEdit(item: WardrobeItemEntity) {
+        scanJob?.cancel()
+        val initialSwatch = DetectedColorSwatch(
+            name = item.colorName.ifBlank { item.colorHex },
+            hex = item.colorHex.ifBlank { "#475569" },
+            tone = item.colorTone.ifBlank { ColorTone.NEUTRAL }
+        )
+        cachedCutoutSwatches = listOf(initialSwatch)
+        cachedOriginalSwatches = listOf(initialSwatch)
+        _detectedSwatches.value = listOf(initialSwatch)
+        _scanState.value = AddItemScanUiState(
+            phase = if (item.imagePath.isNotBlank()) MlScanPhase.SCANNED else MlScanPhase.EMPTY,
+            existingImagePath = item.imagePath.ifBlank { null },
+            cutoutSucceeded = item.imagePath.endsWith(".png", ignoreCase = true),
+            useOriginalPhoto = !item.imagePath.endsWith(".png", ignoreCase = true)
+        )
+    }
+
+    fun startPhotoScan(uri: Uri?, attemptCutout: Boolean = true) {
         scanJob?.cancel()
         if (uri == null) {
             resetScanState()
@@ -79,98 +129,102 @@ class WardrobeViewModel(
         scanJob = viewModelScope.launch {
             _scanState.value = AddItemScanUiState(
                 phase = MlScanPhase.SCANNING,
-                sourceUri = uri,
-                cutoutPreviewPath = null,
-                scanProgressPercent = 12,
-                resolutionLabel = "Memindai...",
-                backgroundRemoved = false,
-                showExtractedToast = false
+                cutoutStage = if (attemptCutout) CutoutStage.CHECKING_MODULE else null,
+                downloadPercent = 0,
+                sourceUri = uri
             )
 
-            // Smooth staged progress alongside real ML Kit & Palette API inference.
-            val progressJob = launch {
-                delay(320L)
-                _scanState.update { if (it.phase == MlScanPhase.SCANNING) it.copy(scanProgressPercent = 45) else it }
-                delay(480L)
-                _scanState.update { if (it.phase == MlScanPhase.SCANNING) it.copy(scanProgressPercent = 78) else it }
-                delay(520L)
-                _scanState.update { if (it.phase == MlScanPhase.SCANNING) it.copy(scanProgressPercent = 94) else it }
+            val analyzed = imageProcessor.analyzePhotoForPreview(
+                uri = uri,
+                attemptCutout = attemptCutout,
+                onProgress = { progress ->
+                    _scanState.update { state ->
+                        if (state.phase == MlScanPhase.SCANNING) {
+                            state.copy(
+                                cutoutStage = progress.stage,
+                                downloadPercent = progress.downloadPercent
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+            )
+
+            if (analyzed == null) {
+                cachedCutoutSwatches = emptyList()
+                cachedOriginalSwatches = emptyList()
+                _detectedSwatches.value = emptyList()
+                _scanState.value = AddItemScanUiState(
+                    phase = MlScanPhase.EMPTY,
+                    errorMessage = "Gagal membaca foto. Silakan pilih foto lain."
+                )
+                return@launch
             }
 
-            val analyzed = imageProcessor.analyzeAndCutoutPreview(uri, removeBackground = removeBg)
-            delay(1550L)
-            progressJob.cancel()
+            cachedCutoutSwatches = analyzed.swatchesFromCutout
+            cachedOriginalSwatches = analyzed.swatchesFromOriginal
 
-            if (analyzed != null && analyzed.swatches.isNotEmpty()) {
-                _detectedSwatches.value = analyzed.swatches
+            val useOriginal = !analyzed.cutoutSucceeded || !attemptCutout
+            _detectedSwatches.value = if (useOriginal) {
+                analyzed.swatchesFromOriginal
+            } else {
+                analyzed.swatchesFromCutout.ifEmpty { analyzed.swatchesFromOriginal }
             }
 
-            val resLabel = if (analyzed != null && analyzed.widthPx > 0 && analyzed.heightPx > 0) {
+            val resLabel = if (analyzed.widthPx > 0 && analyzed.heightPx > 0) {
                 "${analyzed.widthPx} × ${analyzed.heightPx} px"
             } else {
-                "1024 × 1024 px"
+                ""
             }
 
             _scanState.value = AddItemScanUiState(
                 phase = MlScanPhase.SCANNED,
+                cutoutStage = null,
+                downloadPercent = 100,
                 sourceUri = uri,
-                cutoutPreviewPath = analyzed?.savedFilePath,
-                scanProgressPercent = 100,
+                originalPreviewPath = analyzed.originalPreviewPath,
+                cutoutPreviewPath = analyzed.cutoutPreviewPath,
+                existingImagePath = null,
+                cutoutSucceeded = analyzed.cutoutSucceeded,
+                useOriginalPhoto = useOriginal,
                 resolutionLabel = resLabel,
-                backgroundRemoved = removeBg,
-                showExtractedToast = true
+                errorMessage = analyzed.cutoutFailureReason
             )
         }
     }
 
-    fun replayCurrentScan(removeBg: Boolean = true) {
-        val currentUri = _scanState.value.sourceUri
-        if (currentUri != null) {
-            startPhotoScan(currentUri, removeBg)
-        } else {
-            // Allow interactive scan demonstration even before choosing a device photo.
-            scanJob?.cancel()
-            scanJob = viewModelScope.launch {
-                _scanState.value = AddItemScanUiState(
-                    phase = MlScanPhase.SCANNING,
-                    sourceUri = null,
-                    cutoutPreviewPath = null,
-                    scanProgressPercent = 15,
-                    resolutionLabel = "1024 × 1024 px",
-                    backgroundRemoved = false,
-                    showExtractedToast = false
-                )
-                delay(450L)
-                _scanState.update { it.copy(scanProgressPercent = 48) }
-                delay(520L)
-                _scanState.update { it.copy(scanProgressPercent = 82) }
-                delay(580L)
-                _scanState.update {
-                    it.copy(
-                        phase = MlScanPhase.SCANNED,
-                        scanProgressPercent = 100,
-                        backgroundRemoved = removeBg,
-                        showExtractedToast = true
-                    )
-                }
-            }
-        }
+    fun retryCutout() {
+        val currentUri = _scanState.value.sourceUri ?: return
+        startPhotoScan(currentUri, attemptCutout = true)
     }
 
-    fun dismissScanToast() {
-        _scanState.update { it.copy(showExtractedToast = false) }
+    fun setUseOriginalPhoto(useOriginal: Boolean) {
+        val state = _scanState.value
+        val effectiveUseOriginal = if (!state.cutoutSucceeded) true else useOriginal
+        _scanState.update { it.copy(useOriginalPhoto = effectiveUseOriginal) }
+        val activeSwatches = if (effectiveUseOriginal) {
+            cachedOriginalSwatches
+        } else {
+            cachedCutoutSwatches.ifEmpty { cachedOriginalSwatches }
+        }
+        if (activeSwatches.isNotEmpty()) {
+            _detectedSwatches.value = activeSwatches
+        }
     }
 
     fun resetScanState() {
         scanJob?.cancel()
+        cachedCutoutSwatches = emptyList()
+        cachedOriginalSwatches = emptyList()
         _scanState.value = AddItemScanUiState(phase = MlScanPhase.EMPTY)
-        _detectedSwatches.value = DEFAULT_PALETTE_SWATCHES
+        _detectedSwatches.value = emptyList()
     }
 
     fun addCustomSwatch(swatch: DetectedColorSwatch) {
         val current = _detectedSwatches.value
         if (current.none { it.hex.equals(swatch.hex, ignoreCase = true) }) {
-            _detectedSwatches.value = current + swatch
+            _detectedSwatches.value = listOf(swatch) + current
         }
     }
 
@@ -178,85 +232,118 @@ class WardrobeViewModel(
         _recentlyAdded.value = null
     }
 
-    fun addClothingWithPhoto(
+    fun saveClothingItem(
+        editingItem: WardrobeItemEntity?,
         name: String,
         category: String,
         warmthLevel: String,
         style: String,
         maxWear: Int,
-        photoUri: Uri?,
-        removeBg: Boolean,
-        colorHex: String = "#3D5A40",
-        colorName: String = "Olive",
-        colorTone: String = ColorTone.NEUTRAL,
-        materialDetail: String = "Katun Twill",
-        suitableWeathers: String = "Hujan Ringan,Berangin",
-        styleTags: String = "Casual,Streetwear",
-        isDraft: Boolean = false,
+        colorHex: String,
+        colorName: String,
+        colorTone: String,
+        suitableForRain: Boolean,
+        styleTags: String,
         onSaved: (WardrobeItemEntity) -> Unit
     ) {
-        if (_isProcessingImage.value) return
+        val state = _scanState.value
+        if (_isProcessingImage.value || !state.hasAnyPhoto || name.isBlank() || category.isBlank()) return
+
         viewModelScope.launch {
             _isProcessingImage.value = true
-            val currentPreview = _scanState.value.cutoutPreviewPath
-            val processed = if (photoUri != null) {
-                imageProcessor.processAndSaveClothingPhoto(
-                    uri = photoUri,
-                    removeBackground = removeBg,
-                    existingPreviewPath = currentPreview
-                )
-            } else null
+            try {
+                val hasNewPhoto = state.sourceUri != null || !state.originalPreviewPath.isNullOrBlank()
+                var finalImagePath = editingItem?.imagePath.orEmpty()
+                var finalThumbPath = editingItem?.thumbnailPath.orEmpty()
+                var fallbackHex = colorHex
+                var fallbackTone = colorTone
 
-            val defaultStorage = when (category) {
-                WardrobeCategory.TOP -> "Laci Atasan"
-                WardrobeCategory.BOTTOM -> "Rak Bawahan"
-                WardrobeCategory.OUTER -> "Lemari Utama"
-                WardrobeCategory.SHOES -> "Rak Sepatu"
-                else -> "Laci Aksesoris"
-            }
+                if (hasNewPhoto) {
+                    val isTransparentCutout = !state.useOriginalPhoto && !state.cutoutPreviewPath.isNullOrBlank()
+                    val chosenSourcePath = if (isTransparentCutout) state.cutoutPreviewPath else state.originalPreviewPath
+                    val savedMedia = imageProcessor.saveFinalGarmentMedia(
+                        sourceFilePath = chosenSourcePath,
+                        fallbackUri = state.sourceUri,
+                        isTransparentCutout = isTransparentCutout
+                    ) ?: return@launch
 
-            val item = WardrobeItemEntity(
-                name = name.trim(),
-                category = category,
-                warmthLevel = warmthLevel,
-                style = style,
-                colorHex = colorHex.ifBlank { processed?.dominantColorHex ?: "#3D5A40" },
-                colorTone = colorTone.ifBlank { processed?.colorTone ?: ColorTone.NEUTRAL },
-                imagePath = processed?.savedFilePath ?: "",
-                maxWearBeforeWash = maxWear.coerceIn(1, 10),
-                materialDetail = materialDetail,
-                colorName = colorName,
-                washCareTip = "Air Dingin (30°C)",
-                storageLocation = defaultStorage,
-                suitableWeathers = suitableWeathers,
-                styleTags = styleTags,
-                isDraft = isDraft
-            )
-            val insertedId = repository.addItem(item)
-            val savedEntity = item.copy(id = insertedId)
-            if (!isDraft) {
-                _recentlyAdded.value = RecentlyAddedHighlight(
-                    itemId = insertedId,
-                    itemName = savedEntity.name,
-                    category = savedEntity.category
-                )
+                    val oldImagePath = editingItem?.imagePath.orEmpty()
+                    val oldThumbPath = editingItem?.thumbnailPath.orEmpty()
+                    finalImagePath = savedMedia.imagePath
+                    finalThumbPath = savedMedia.thumbnailPath
+                    if (fallbackHex.isBlank()) fallbackHex = savedMedia.dominantColorHex
+                    if (fallbackTone.isBlank()) fallbackTone = savedMedia.colorTone
+
+                    // Remove superseded files if user replaced an existing item's photo.
+                    if (oldImagePath.isNotBlank() && oldImagePath != finalImagePath) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { File(oldImagePath).delete() }
+                            if (oldThumbPath.isNotBlank() && oldThumbPath != finalThumbPath) {
+                                runCatching { File(oldThumbPath).delete() }
+                            }
+                        }
+                    }
+                }
+
+                val resolvedHex = fallbackHex.ifBlank { "#475569" }
+                val resolvedTone = fallbackTone.ifBlank { ColorTone.NEUTRAL }
+                val resolvedColorName = colorName.ifBlank { resolvedHex }
+                val safeMaxWear = maxWear.coerceIn(1, 10)
+
+                val savedEntity = if (editingItem != null) {
+                    val updated = editingItem.copy(
+                        name = name.trim(),
+                        category = category,
+                        warmthLevel = warmthLevel,
+                        style = style,
+                        styleTags = styleTags,
+                        colorName = resolvedColorName,
+                        colorHex = resolvedHex,
+                        colorTone = resolvedTone,
+                        suitableForRain = suitableForRain,
+                        imagePath = finalImagePath,
+                        thumbnailPath = finalThumbPath,
+                        maxWearBeforeWash = safeMaxWear,
+                        isClean = editingItem.wearCount < safeMaxWear && editingItem.isClean
+                    )
+                    repository.updateItem(updated)
+                    updated
+                } else {
+                    val newItem = WardrobeItemEntity(
+                        ownerId = activeOwnerId.value,
+                        name = name.trim(),
+                        category = category,
+                        warmthLevel = warmthLevel,
+                        style = style,
+                        styleTags = styleTags,
+                        colorName = resolvedColorName,
+                        colorHex = resolvedHex,
+                        colorTone = resolvedTone,
+                        suitableForRain = suitableForRain,
+                        imagePath = finalImagePath,
+                        thumbnailPath = finalThumbPath,
+                        maxWearBeforeWash = safeMaxWear,
+                        createdAt = System.currentTimeMillis()
+                    )
+                    val insertedId = repository.addItem(newItem)
+                    val inserted = newItem.copy(id = insertedId)
+                    _recentlyAdded.value = RecentlyAddedHighlight(
+                        itemId = insertedId,
+                        itemName = inserted.name,
+                        category = inserted.category
+                    )
+                    inserted
+                }
+
+                onSaved(savedEntity)
+            } finally {
+                _isProcessingImage.value = false
             }
-            _isProcessingImage.value = false
-            onSaved(savedEntity)
         }
     }
 
     fun updateItem(item: WardrobeItemEntity) = viewModelScope.launch {
         repository.updateItem(item)
-    }
-
-    fun publishDraft(item: WardrobeItemEntity) = viewModelScope.launch {
-        repository.publishDraft(item.id)
-        _recentlyAdded.value = RecentlyAddedHighlight(
-            itemId = item.id,
-            itemName = item.name,
-            category = item.category
-        )
     }
 
     fun toggleLaundryStatus(item: WardrobeItemEntity) = viewModelScope.launch {
@@ -268,19 +355,10 @@ class WardrobeViewModel(
     }
 
     fun washItem(itemId: Long) = viewModelScope.launch {
-        repository.markItemWashed(itemId)
+        repository.markItemWashed(activeOwnerId.value, itemId)
     }
 
     fun washAll() = viewModelScope.launch {
-        repository.markAllWashed()
-    }
-
-    companion object {
-        val DEFAULT_PALETTE_SWATCHES = listOf(
-            DetectedColorSwatch(name = "Olive", hex = "#3D5A40", tone = ColorTone.COOL),
-            DetectedColorSwatch(name = "Dark Moss", hex = "#243526", tone = ColorTone.NEUTRAL),
-            DetectedColorSwatch(name = "Sage", hex = "#A3B18A", tone = ColorTone.COOL),
-            DetectedColorSwatch(name = "Silver", hex = "#DFDFE0", tone = ColorTone.NEUTRAL)
-        )
+        repository.markAllWashed(activeOwnerId.value)
     }
 }

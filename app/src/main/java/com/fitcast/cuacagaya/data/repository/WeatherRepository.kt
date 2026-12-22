@@ -18,6 +18,17 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
+data class CitySearchResult(
+    val name: String,
+    val state: String,
+    val country: String,
+    val lat: Double,
+    val lon: Double
+) {
+    val displayLabel: String
+        get() = listOf(name, state, country).filter { it.isNotBlank() }.joinToString(", ")
+}
+
 class WeatherRepository(
     private val context: Context,
     private val apiService: WeatherApiService,
@@ -25,13 +36,65 @@ class WeatherRepository(
 ) {
     val cachedWeather: Flow<WeatherCacheEntity?> = weatherDao.observeWeather()
 
-    suspend fun refreshWeatherByCity(cityName: String): Result<WeatherCacheEntity> {
-        val cleanCity = cityName.trim().ifBlank { "Bandung" }
+    suspend fun getCachedWeatherOnce(): WeatherCacheEntity? = weatherDao.getCachedWeather()
+
+    suspend fun clearCache() = weatherDao.clearWeatherCache()
+
+    suspend fun searchCities(query: String): Result<List<CitySearchResult>> {
+        val clean = query.trim()
+        if (clean.length < 2) return Result.success(emptyList())
         val apiKey = BuildConfig.WEATHER_API_KEY
         if (apiKey.isBlank()) {
-            val fallback = buildOfflineCityWeather(cleanCity)
-            weatherDao.saveWeather(fallback)
-            return Result.failure(IllegalStateException("WEATHER_API_KEY kosong, memakai data offline"))
+            return Result.failure(IllegalStateException("Konfigurasi kunci API cuaca belum tersedia"))
+        }
+        return try {
+            val raw = apiService.searchCities(query = clean, limit = 6, apiKey = apiKey)
+            val mapped = raw.mapNotNull { dto ->
+                val name = dto.name?.trim().orEmpty()
+                val lat = dto.lat ?: return@mapNotNull null
+                val lon = dto.lon ?: return@mapNotNull null
+                if (name.isBlank()) return@mapNotNull null
+                CitySearchResult(
+                    name = name,
+                    state = dto.state?.trim().orEmpty(),
+                    country = dto.country?.trim().orEmpty(),
+                    lat = lat,
+                    lon = lon
+                )
+            }.distinctBy { "${it.name}|${it.state}|${it.country}" }
+            Result.success(mapped)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun refreshWeatherByCoords(
+        lat: Double,
+        lon: Double,
+        fallbackCity: String
+    ): Result<WeatherCacheEntity> {
+        val apiKey = BuildConfig.WEATHER_API_KEY
+        if (apiKey.isBlank()) {
+            return Result.failure(IllegalStateException("Konfigurasi kunci API cuaca belum tersedia"))
+        }
+        return try {
+            val dto = apiService.getWeatherByCoords(lat = lat, lon = lon, apiKey = apiKey)
+            val entity = mapDtoToEntity(dto, fallbackCity = fallbackCity)
+            weatherDao.saveWeather(entity)
+            Result.success(entity)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun refreshWeatherByCity(cityName: String): Result<WeatherCacheEntity> {
+        val cleanCity = cityName.trim()
+        if (cleanCity.isBlank()) {
+            return Result.failure(IllegalArgumentException("Nama kota tidak boleh kosong"))
+        }
+        val apiKey = BuildConfig.WEATHER_API_KEY
+        if (apiKey.isBlank()) {
+            return Result.failure(IllegalStateException("Konfigurasi kunci API cuaca belum tersedia"))
         }
 
         return try {
@@ -43,50 +106,32 @@ class WeatherRepository(
             weatherDao.saveWeather(entity)
             Result.success(entity)
         } catch (e: Exception) {
-            val existing = weatherDao.getCachedWeather()
-            val fallback = if (existing != null && existing.cityName.equals(cleanCity, ignoreCase = true)) {
-                existing
-            } else {
-                buildOfflineCityWeather(cleanCity)
-            }
-            weatherDao.saveWeather(fallback)
             Result.failure(e)
         }
     }
 
     suspend fun refreshWeatherByCurrentLocation(): Result<WeatherCacheEntity> {
         val apiKey = BuildConfig.WEATHER_API_KEY
-        val location = withTimeoutOrNull(8_000L) { getCurrentLocation() }
-        return if (location != null && apiKey.isNotBlank()) {
-            try {
-                val dto = apiService.getWeatherByCoords(
-                    lat = location.latitude,
-                    lon = location.longitude,
-                    apiKey = apiKey
-                )
-                val entity = mapDtoToEntity(dto, fallbackCity = "Lokasi Saat Ini")
-                weatherDao.saveWeather(entity)
-                Result.success(entity)
-            } catch (e: Exception) {
-                val fallback = weatherDao.getCachedWeather() ?: buildOfflineCityWeather("Bandung")
-                weatherDao.saveWeather(fallback)
-                Result.failure(e)
-            }
-        } else {
-            refreshWeatherByCity(weatherDao.getCachedWeather()?.cityName ?: "Bandung")
+        if (apiKey.isBlank()) {
+            return Result.failure(IllegalStateException("Konfigurasi kunci API cuaca belum tersedia"))
         }
+
+        val location = withTimeoutOrNull(8_000L) { getCurrentLocation() }
+            ?: return Result.failure(IllegalStateException("Lokasi tidak tersedia atau izin ditolak"))
+
+        return refreshWeatherByCoords(
+            lat = location.latitude,
+            lon = location.longitude,
+            fallbackCity = "Lokasi Saat Ini"
+        )
     }
 
     private suspend fun getCurrentLocation(): Location? {
-        val fineGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
         val coarseGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-        if (!fineGranted && !coarseGranted) return null
+        if (!coarseGranted) return null
 
         return suspendCancellableCoroutine { cont ->
             val tokenSource = CancellationTokenSource()
@@ -105,51 +150,25 @@ class WeatherRepository(
 
     private fun mapDtoToEntity(dto: WeatherResponseDto, fallbackCity: String): WeatherCacheEntity {
         val mainCondition = dto.weather?.firstOrNull()?.main ?: "Clouds"
-        val clouds = dto.clouds?.all ?: 40
+        val clouds = dto.clouds?.all ?: 0
         val rainProb = when {
             mainCondition.contains("Rain", true) || mainCondition.contains("Thunderstorm", true) -> 90
             mainCondition.contains("Drizzle", true) -> 70
             clouds >= 80 -> 55
-            else -> (clouds / 3).coerceIn(5, 40)
+            else -> (clouds / 3).coerceIn(0, 40)
         }
 
         return WeatherCacheEntity(
             id = 1,
-            cityName = dto.cityName ?: fallbackCity,
-            temperature = dto.main?.temp ?: 25.0,
-            feelsLike = dto.main?.feelsLike ?: 26.0,
-            humidity = dto.main?.humidity ?: 70,
-            windSpeed = dto.wind?.speed ?: 3.0,
+            cityName = dto.cityName?.ifBlank { fallbackCity } ?: fallbackCity,
+            temperature = dto.main?.temp ?: 0.0,
+            feelsLike = dto.main?.feelsLike ?: (dto.main?.temp ?: 0.0),
+            humidity = dto.main?.humidity ?: 0,
+            windSpeed = dto.wind?.speed ?: 0.0,
             weatherMain = mainCondition,
             weatherDescription = dto.weather?.firstOrNull()?.description
-                ?.replaceFirstChar { it.uppercase() } ?: "Berawan",
+                ?.replaceFirstChar { it.uppercase() } ?: mainCondition,
             rainProbability = rainProb,
-            lastUpdated = System.currentTimeMillis()
-        )
-    }
-
-    private fun buildOfflineCityWeather(city: String): WeatherCacheEntity {
-        val presetTemp = when (city.lowercase()) {
-            "jakarta", "surabaya", "depok" -> 31.0
-            "bogor" -> 23.0
-            "yogyakarta" -> 28.0
-            else -> 24.0
-        }
-        val presetRain = when (city.lowercase()) {
-            "bogor" -> 80
-            "bandung" -> 60
-            else -> 30
-        }
-        return WeatherCacheEntity(
-            id = 1,
-            cityName = city,
-            temperature = presetTemp,
-            feelsLike = presetTemp + 1.0,
-            humidity = if (presetRain >= 60) 78 else 65,
-            windSpeed = 2.8,
-            weatherMain = if (presetRain >= 60) "Rain" else "Clouds",
-            weatherDescription = if (presetRain >= 60) "Berawan tebal (Cache Offline)" else "Berawan nyaman (Cache Offline)",
-            rainProbability = presetRain,
             lastUpdated = System.currentTimeMillis()
         )
     }

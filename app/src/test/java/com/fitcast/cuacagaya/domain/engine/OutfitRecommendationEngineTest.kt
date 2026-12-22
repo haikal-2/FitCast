@@ -13,6 +13,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 class OutfitRecommendationEngineTest {
 
@@ -67,6 +68,7 @@ class OutfitRecommendationEngineTest {
             style = OutfitStyle.CASUAL,
             colorHex = "#475569",
             colorTone = ColorTone.NEUTRAL,
+            suitableForRain = false,
             isClean = true
         ),
         WardrobeItemEntity(
@@ -81,12 +83,13 @@ class OutfitRecommendationEngineTest {
         ),
         WardrobeItemEntity(
             id = 7,
-            name = "Jaket Parasut Sport",
+            name = "Jaket Parasut Hujan",
             category = WardrobeCategory.OUTER,
             warmthLevel = WarmthLevel.HEAVY,
             style = OutfitStyle.SPORT,
             colorHex = "#0F766E",
             colorTone = ColorTone.COOL,
+            suitableForRain = true,
             isClean = true
         ),
         WardrobeItemEntity(
@@ -102,7 +105,7 @@ class OutfitRecommendationEngineTest {
     )
 
     @Test
-    fun `rainy weather recommends umbrella and includes outer layer`() {
+    fun `rainy weather prioritizes rain-suitable outer and recommends umbrella`() {
         val rainyWeather = WeatherCacheEntity(
             cityName = "Bogor",
             temperature = 24.0,
@@ -114,10 +117,11 @@ class OutfitRecommendationEngineTest {
             rainProbability = 90
         )
 
-        val result = engine.recommend(rainyWeather, sampleItems)
+        val result = engine.recommend(rainyWeather, sampleItems, random = Random(42))
 
         assertTrue(result.bringUmbrella)
-        assertNotNull(result.outer)
+        assertTrue(result.isComplete)
+        assertEquals(7L, result.outer?.id)
         assertNotNull(result.top)
         assertNotNull(result.bottom)
         assertNotNull(result.shoes)
@@ -125,11 +129,11 @@ class OutfitRecommendationEngineTest {
     }
 
     @Test
-    fun `hot clear weather skips outer layer and does not recommend umbrella`() {
+    fun `hot clear weather at 27C or above picks light top and skips outer`() {
         val hotWeather = WeatherCacheEntity(
             cityName = "Jakarta",
-            temperature = 33.0,
-            feelsLike = 36.0,
+            temperature = 27.0,
+            feelsLike = 29.0,
             humidity = 65,
             windSpeed = 2.0,
             weatherMain = "Clear",
@@ -137,16 +141,16 @@ class OutfitRecommendationEngineTest {
             rainProbability = 10
         )
 
-        val result = engine.recommend(hotWeather, sampleItems)
+        val result = engine.recommend(hotWeather, sampleItems, random = Random(7))
 
         assertFalse(result.bringUmbrella)
         assertNull(result.outer)
         assertEquals(1L, result.top?.id)
-        assertTrue(result.weatherAdvice.contains("terik", ignoreCase = true))
+        assertTrue(result.isComplete)
     }
 
     @Test
-    fun `cold dry weather includes outer layer without umbrella`() {
+    fun `cold dry weather below 20C picks heavy top and includes outer without umbrella`() {
         val coldWeather = WeatherCacheEntity(
             cityName = "Lembang",
             temperature = 18.0,
@@ -158,20 +162,20 @@ class OutfitRecommendationEngineTest {
             rainProbability = 20
         )
 
-        val result = engine.recommend(coldWeather, sampleItems)
+        val result = engine.recommend(coldWeather, sampleItems, random = Random(99))
 
         assertFalse(result.bringUmbrella)
-        assertNotNull("Cold weather should include outer layer", result.outer)
-        assertEquals("Heavy top should be prioritized when cold", 2L, result.top?.id)
+        assertNotNull(result.outer)
+        assertEquals(2L, result.top?.id)
         assertTrue(result.weatherAdvice.contains("sejuk", ignoreCase = true))
     }
 
     @Test
-    fun `dirty items are excluded when clean items exist`() {
+    fun `dirty items are strictly excluded even when all items are dirty`() {
         val mildWeather = WeatherCacheEntity(
             cityName = "Bandung",
-            temperature = 25.0,
-            feelsLike = 25.0,
+            temperature = 24.0,
+            feelsLike = 24.0,
             humidity = 70,
             windSpeed = 2.0,
             weatherMain = "Clouds",
@@ -179,36 +183,50 @@ class OutfitRecommendationEngineTest {
             rainProbability = 20
         )
 
-        repeat(20) {
-            val result = engine.recommend(mildWeather, sampleItems)
-            assertNotEquals("Dirty item should not be selected", 3L, result.top?.id)
+        repeat(10) { idx ->
+            val result = engine.recommend(mildWeather, sampleItems, random = Random(idx))
+            assertNotEquals(3L, result.top?.id)
         }
+
+        val allDirty = sampleItems.map { it.copy(isClean = false) }
+        val dirtyResult = engine.recommend(mildWeather, allDirty, random = Random(1))
+        assertNull(dirtyResult.top)
+        assertNull(dirtyResult.bottom)
+        assertNull(dirtyResult.shoes)
+        assertFalse(dirtyResult.isComplete)
+        assertEquals(
+            listOf(WardrobeCategory.TOP, WardrobeCategory.BOTTOM, WardrobeCategory.SHOES),
+            dirtyResult.missingCategories
+        )
     }
 
     @Test
-    fun `all dirty wardrobe falls back gracefully without returning null`() {
-        val allDirty = sampleItems.map { it.copy(isClean = false) }
-        val mildWeather = WeatherCacheEntity(
+    fun `missing required categories are explicitly listed`() {
+        val onlyTop = listOf(sampleItems.first())
+        val weather = WeatherCacheEntity(
             cityName = "Bandung",
-            temperature = 24.0,
-            feelsLike = 24.0,
+            temperature = 23.0,
+            feelsLike = 23.0,
             humidity = 75,
             windSpeed = 2.0,
-            weatherMain = "Rain",
-            weatherDescription = "Hujan ringan",
-            rainProbability = 65
+            weatherMain = "Clouds",
+            weatherDescription = "Berawan",
+            rainProbability = 20
         )
 
-        val result = engine.recommend(mildWeather, allDirty)
+        val result = engine.recommend(weather, onlyTop, random = Random(1))
 
         assertNotNull(result.top)
-        assertNotNull(result.bottom)
-        assertNotNull(result.outer)
-        assertNotNull(result.shoes)
+        assertNull(result.bottom)
+        assertNull(result.shoes)
+        assertFalse(result.isComplete)
+        assertEquals(listOf(WardrobeCategory.BOTTOM, WardrobeCategory.SHOES), result.missingCategories)
+        assertTrue(result.weatherAdvice.contains("Bawahan"))
+        assertTrue(result.weatherAdvice.contains("Sepatu"))
     }
 
     @Test
-    fun `locked items are always preserved even on hot weather across shuffles`() {
+    fun `locked clean items are always preserved across shuffles`() {
         val hotWeather = WeatherCacheEntity(
             cityName = "Surabaya",
             temperature = 34.0,
@@ -222,14 +240,15 @@ class OutfitRecommendationEngineTest {
         val lockedTop = sampleItems[1]
         val lockedOuter = sampleItems[4]
 
-        repeat(15) {
+        repeat(10) { idx ->
             val result = engine.recommend(
                 weather = hotWeather,
                 allItems = sampleItems,
                 lockedItems = mapOf(
                     WardrobeCategory.TOP to lockedTop,
                     WardrobeCategory.OUTER to lockedOuter
-                )
+                ),
+                random = Random(idx)
             )
             assertEquals(lockedTop.id, result.top?.id)
             assertEquals(lockedOuter.id, result.outer?.id)
@@ -240,8 +259,8 @@ class OutfitRecommendationEngineTest {
     fun `style filter prioritizes matching style items`() {
         val mildWeather = WeatherCacheEntity(
             cityName = "Bandung",
-            temperature = 24.0,
-            feelsLike = 24.0,
+            temperature = 23.0,
+            feelsLike = 23.0,
             humidity = 70,
             windSpeed = 2.0,
             weatherMain = "Rain",
@@ -249,73 +268,68 @@ class OutfitRecommendationEngineTest {
             rainProbability = 70
         )
 
-        val formalItems = listOf(
-            WardrobeItemEntity(10, "Kaos Casual", WardrobeCategory.TOP, WarmthLevel.MEDIUM, OutfitStyle.CASUAL, "#FFFFFF", ColorTone.NEUTRAL),
-            WardrobeItemEntity(11, "Kemeja Formal", WardrobeCategory.TOP, WarmthLevel.MEDIUM, OutfitStyle.FORMAL, "#FFFFFF", ColorTone.NEUTRAL),
-            WardrobeItemEntity(12, "Jeans Casual", WardrobeCategory.BOTTOM, WarmthLevel.MEDIUM, OutfitStyle.CASUAL, "#0F172A", ColorTone.NEUTRAL),
-            WardrobeItemEntity(13, "Chino Formal", WardrobeCategory.BOTTOM, WarmthLevel.MEDIUM, OutfitStyle.FORMAL, "#0F172A", ColorTone.NEUTRAL),
-            WardrobeItemEntity(14, "Jaket Sport", WardrobeCategory.OUTER, WarmthLevel.HEAVY, OutfitStyle.SPORT, "#0F766E", ColorTone.NEUTRAL),
-            WardrobeItemEntity(15, "Blazer Formal", WardrobeCategory.OUTER, WarmthLevel.HEAVY, OutfitStyle.FORMAL, "#1E293B", ColorTone.NEUTRAL)
+        val items = listOf(
+            WardrobeItemEntity(id = 10, name = "Kaos Casual", category = WardrobeCategory.TOP, warmthLevel = WarmthLevel.MEDIUM, style = OutfitStyle.CASUAL, colorHex = "#FFFFFF", colorTone = ColorTone.NEUTRAL),
+            WardrobeItemEntity(id = 11, name = "Kemeja Formal", category = WardrobeCategory.TOP, warmthLevel = WarmthLevel.MEDIUM, style = OutfitStyle.FORMAL, colorHex = "#FFFFFF", colorTone = ColorTone.NEUTRAL),
+            WardrobeItemEntity(id = 12, name = "Jeans Casual", category = WardrobeCategory.BOTTOM, warmthLevel = WarmthLevel.MEDIUM, style = OutfitStyle.CASUAL, colorHex = "#0F172A", colorTone = ColorTone.NEUTRAL),
+            WardrobeItemEntity(id = 13, name = "Chino Formal", category = WardrobeCategory.BOTTOM, warmthLevel = WarmthLevel.MEDIUM, style = OutfitStyle.FORMAL, colorHex = "#0F172A", colorTone = ColorTone.NEUTRAL),
+            WardrobeItemEntity(id = 14, name = "Sepatu Casual", category = WardrobeCategory.SHOES, warmthLevel = WarmthLevel.MEDIUM, style = OutfitStyle.CASUAL, colorHex = "#FFFFFF", colorTone = ColorTone.NEUTRAL),
+            WardrobeItemEntity(id = 15, name = "Loafer Formal", category = WardrobeCategory.SHOES, warmthLevel = WarmthLevel.MEDIUM, style = OutfitStyle.FORMAL, colorHex = "#1E293B", colorTone = ColorTone.NEUTRAL)
         )
 
-        repeat(20) {
+        repeat(10) { idx ->
             val result = engine.recommend(
                 weather = mildWeather,
-                allItems = formalItems,
-                preferredStyle = OutfitStyle.FORMAL
+                allItems = items,
+                preferredStyle = OutfitStyle.FORMAL,
+                random = Random(idx)
             )
-            assertEquals("Formal top should win when style=FORMAL", 11L, result.top?.id)
-            assertEquals("Formal bottom should win when style=FORMAL", 13L, result.bottom?.id)
-            assertEquals("Formal outer should win when style=FORMAL", 15L, result.outer?.id)
+            assertEquals(11L, result.top?.id)
+            assertEquals(13L, result.bottom?.id)
+            assertEquals(15L, result.shoes?.id)
         }
     }
 
     @Test
-    fun `missing categories return null safely without crashing`() {
-        val onlyTop = listOf(sampleItems.first())
-        val rainyWeather = WeatherCacheEntity(
-            cityName = "Bandung",
-            temperature = 21.0,
-            feelsLike = 21.0,
-            humidity = 85,
-            windSpeed = 3.0,
-            weatherMain = "Rain",
-            weatherDescription = "Hujan",
-            rainProbability = 80
-        )
-
-        val result = engine.recommend(rainyWeather, onlyTop)
-
-        assertNotNull(result.top)
-        assertNull(result.bottom)
-        assertNull(result.outer)
-        assertNull(result.shoes)
-        assertEquals("Lengkapi Lemari", result.harmonyLabel)
-    }
-
-    @Test
-    fun `draft items are never recommended and suitableWeathers boosts rain matches`() {
-        val rainyWeather = WeatherCacheEntity(
+    fun `items worn least recently are prioritized over recently worn items`() {
+        val weather = WeatherCacheEntity(
             cityName = "Bandung",
             temperature = 24.0,
             feelsLike = 24.0,
-            humidity = 85,
-            windSpeed = 3.5,
-            weatherMain = "Rain",
-            weatherDescription = "Hujan ringan",
-            rainProbability = 75
+            humidity = 65,
+            windSpeed = 2.0,
+            weatherMain = "Clouds",
+            weatherDescription = "Berawan",
+            rainProbability = 10
         )
-        val itemsWithDraftAndWeather = listOf(
-            WardrobeItemEntity(20, "Draft Top", WardrobeCategory.TOP, WarmthLevel.HEAVY, OutfitStyle.CASUAL, "#FFFFFF", ColorTone.NEUTRAL, isDraft = true),
-            WardrobeItemEntity(21, "Kaos Biasa", WardrobeCategory.TOP, WarmthLevel.MEDIUM, OutfitStyle.CASUAL, "#FFFFFF", ColorTone.NEUTRAL, suitableWeathers = "Panas"),
-            WardrobeItemEntity(22, "Outer Biasa", WardrobeCategory.OUTER, WarmthLevel.HEAVY, OutfitStyle.CASUAL, "#475569", ColorTone.NEUTRAL, suitableWeathers = "Berawan"),
-            WardrobeItemEntity(23, "Jaket Anti Hujan", WardrobeCategory.OUTER, WarmthLevel.HEAVY, OutfitStyle.CASUAL, "#475569", ColorTone.NEUTRAL, suitableWeathers = "Hujan Ringan,Hujan Deras")
+        val recentTop = WardrobeItemEntity(
+            id = 20,
+            name = "Kaos A",
+            category = WardrobeCategory.TOP,
+            warmthLevel = WarmthLevel.MEDIUM,
+            style = OutfitStyle.CASUAL,
+            colorHex = "#FFFFFF",
+            colorTone = ColorTone.NEUTRAL
+        )
+        val unwornTop = WardrobeItemEntity(
+            id = 21,
+            name = "Kaos B",
+            category = WardrobeCategory.TOP,
+            warmthLevel = WarmthLevel.MEDIUM,
+            style = OutfitStyle.CASUAL,
+            colorHex = "#FFFFFF",
+            colorTone = ColorTone.NEUTRAL
+        )
+        val bottom = sampleItems.first { it.category == WardrobeCategory.BOTTOM }
+        val shoes = sampleItems.first { it.category == WardrobeCategory.SHOES }
+
+        val result = engine.recommend(
+            weather = weather,
+            allItems = listOf(recentTop, unwornTop, bottom, shoes),
+            lastWornAtByItemId = mapOf(20L to 1_700_000_000_000L),
+            random = Random(1)
         )
 
-        repeat(20) {
-            val result = engine.recommend(rainyWeather, itemsWithDraftAndWeather)
-            assertNotEquals("Draft item must never be selected", 20L, result.top?.id)
-            assertEquals("Rain-suitable outer should win on rainy weather", 23L, result.outer?.id)
-        }
+        assertEquals(21L, result.top?.id)
     }
 }

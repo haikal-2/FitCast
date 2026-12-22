@@ -5,17 +5,23 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
-import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import androidx.core.graphics.scale
+import androidx.exifinterface.media.ExifInterface
 import androidx.palette.graphics.Palette
 import com.fitcast.cuacagaya.data.local.entity.ColorTone
+import com.google.android.gms.common.moduleinstall.InstallStatusListener
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.resume
@@ -26,138 +32,301 @@ data class DetectedColorSwatch(
     val tone: String
 )
 
-data class ProcessedClothingImage(
-    val savedFilePath: String,
+enum class CutoutStage {
+    CHECKING_MODULE,
+    DOWNLOADING_MODULE,
+    SEGMENTING
+}
+
+data class CutoutProgress(
+    val stage: CutoutStage,
+    val downloadPercent: Int = 0
+)
+
+data class PreviewAnalysisResult(
+    val originalPreviewPath: String,
+    val cutoutPreviewPath: String?,
+    val cutoutSucceeded: Boolean,
+    val cutoutFailureReason: String? = null,
+    val swatchesFromCutout: List<DetectedColorSwatch>,
+    val swatchesFromOriginal: List<DetectedColorSwatch>,
+    val widthPx: Int,
+    val heightPx: Int
+)
+
+data class SavedGarmentMedia(
+    val imagePath: String,
+    val thumbnailPath: String,
     val dominantColorHex: String,
     val colorTone: String,
-    val widthPx: Int = 0,
-    val heightPx: Int = 0,
-    val swatches: List<DetectedColorSwatch> = emptyList()
+    val widthPx: Int,
+    val heightPx: Int
 )
 
 class ImageProcessor(private val context: Context) {
 
-    suspend fun extractColorSwatches(uri: Uri): List<DetectedColorSwatch> = withContext(Dispatchers.IO) {
-        val bitmap = decodeSampledBitmap(uri, maxSize = 480) ?: return@withContext emptyList()
-        extractSwatchesFromBitmap(bitmap)
-    }
-
-    suspend fun analyzeAndCutoutPreview(
+    /**
+     * Decodes a user-selected photo with EXIF orientation correction, caches an oriented original
+     * preview, attempts ML Kit Subject Segmentation (downloading the Play Services module on demand
+     * with live progress reporting), and extracts dominant colors exclusively from opaque pixels.
+     */
+    suspend fun analyzePhotoForPreview(
         uri: Uri,
-        removeBackground: Boolean = true
-    ): ProcessedClothingImage? = withContext(Dispatchers.IO) {
-        val originalBitmap = decodeSampledBitmap(uri, maxSize = 960) ?: return@withContext null
-        val finalBitmap = if (removeBackground) {
-            removeBackgroundWithMlKit(originalBitmap) ?: originalBitmap
-        } else {
-            originalBitmap
+        attemptCutout: Boolean = true,
+        onProgress: (CutoutProgress) -> Unit = {}
+    ): PreviewAnalysisResult? = withContext(Dispatchers.IO) {
+        val originalBitmap = decodeSampledBitmap(uri, maxSize = MAX_IMAGE_DIMENSION)
+            ?: return@withContext null
+
+        val previewDir = File(context.cacheDir, "garment_preview").apply { mkdirs() }
+        val stamp = System.currentTimeMillis()
+        val originalPreviewFile = File(previewDir, "orig_$stamp.jpg")
+        FileOutputStream(originalPreviewFile).use { out ->
+            originalBitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
         }
 
-        val swatches = extractSwatchesFromBitmap(finalBitmap)
-        val (hex, tone) = swatches.firstOrNull()?.let { it.hex to it.tone }
-            ?: extractDominantColor(finalBitmap)
+        val swatchesFromOriginal = extractSwatchesFromOpaquePixels(originalBitmap)
+        val width = originalBitmap.width
+        val height = originalBitmap.height
 
-        val cacheDir = File(context.cacheDir, "mlkit_preview").apply { mkdirs() }
-        val previewFile = File(cacheDir, "preview_${System.currentTimeMillis()}.png")
-        FileOutputStream(previewFile).use { out ->
-            finalBitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
-        }
+        var cutoutPath: String? = null
+        var cutoutSucceeded = false
+        var failureReason: String? = null
+        var swatchesFromCutout: List<DetectedColorSwatch> = emptyList()
 
-        val width = finalBitmap.width
-        val height = finalBitmap.height
-        if (finalBitmap !== originalBitmap) originalBitmap.recycle()
-
-        ProcessedClothingImage(
-            savedFilePath = previewFile.absolutePath,
-            dominantColorHex = hex,
-            colorTone = tone,
-            widthPx = width,
-            heightPx = height,
-            swatches = swatches
-        )
-    }
-
-    suspend fun processAndSaveClothingPhoto(
-        uri: Uri,
-        removeBackground: Boolean = true,
-        existingPreviewPath: String? = null
-    ): ProcessedClothingImage? = withContext(Dispatchers.IO) {
-        if (!existingPreviewPath.isNullOrBlank()) {
-            val previewFile = File(existingPreviewPath)
-            if (previewFile.exists()) {
-                val targetFile = File(context.filesDir, "cloth_${System.currentTimeMillis()}.png")
-                previewFile.copyTo(targetFile, overwrite = true)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(targetFile.absolutePath, bounds)
-                return@withContext ProcessedClothingImage(
-                    savedFilePath = targetFile.absolutePath,
-                    dominantColorHex = "#3D5A40",
-                    colorTone = ColorTone.NEUTRAL,
-                    widthPx = bounds.outWidth.coerceAtLeast(0),
-                    heightPx = bounds.outHeight.coerceAtLeast(0)
-                )
-            }
-        }
-
-        val originalBitmap = decodeSampledBitmap(uri, maxSize = 960) ?: return@withContext null
-        val finalBitmap = if (removeBackground) {
-            removeBackgroundWithMlKit(originalBitmap) ?: originalBitmap
-        } else {
-            originalBitmap
-        }
-
-        val swatches = extractSwatchesFromBitmap(finalBitmap)
-        val (hex, tone) = swatches.firstOrNull()?.let { it.hex to it.tone }
-            ?: extractDominantColor(finalBitmap)
-
-        val file = File(context.filesDir, "cloth_${System.currentTimeMillis()}.png")
-        FileOutputStream(file).use { out ->
-            finalBitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
-        }
-
-        val width = finalBitmap.width
-        val height = finalBitmap.height
-        if (finalBitmap !== originalBitmap) originalBitmap.recycle()
-
-        ProcessedClothingImage(
-            savedFilePath = file.absolutePath,
-            dominantColorHex = hex,
-            colorTone = tone,
-            widthPx = width,
-            heightPx = height,
-            swatches = swatches
-        )
-    }
-
-    private suspend fun removeBackgroundWithMlKit(bitmap: Bitmap): Bitmap? =
-        suspendCancellableCoroutine { cont ->
+        if (attemptCutout) {
             val options = SubjectSegmenterOptions.Builder()
                 .enableForegroundBitmap()
                 .build()
             val segmenter = SubjectSegmentation.getClient(options)
-            val inputImage = InputImage.fromBitmap(bitmap, 0)
+            try {
+                onProgress(CutoutProgress(CutoutStage.CHECKING_MODULE))
+                val moduleReady = ensureSubjectSegmenterModule(segmenter) { percent ->
+                    onProgress(CutoutProgress(CutoutStage.DOWNLOADING_MODULE, percent))
+                }
 
-            cont.invokeOnCancellation {
+                if (!moduleReady) {
+                    failureReason = "Modul ML Kit belum berhasil diunduh. Pastikan koneksi internet aktif."
+                } else {
+                    onProgress(CutoutProgress(CutoutStage.SEGMENTING))
+                    val foreground = withTimeoutOrNull(25_000L) {
+                        segmentForeground(segmenter, originalBitmap)
+                    }
+                    if (foreground != null && hasSubstantialOpaqueSubject(foreground)) {
+                        val cutoutFile = File(previewDir, "cutout_$stamp.png")
+                        FileOutputStream(cutoutFile).use { out ->
+                            foreground.compress(Bitmap.CompressFormat.PNG, 92, out)
+                        }
+                        swatchesFromCutout = extractSwatchesFromOpaquePixels(foreground)
+                        cutoutPath = cutoutFile.absolutePath
+                        cutoutSucceeded = true
+                        if (foreground !== originalBitmap) foreground.recycle()
+                    } else {
+                        failureReason = "Subjek pakaian tidak terdeteksi jelas. Gunakan foto asli atau ulangi."
+                        if (foreground != null && foreground !== originalBitmap) foreground.recycle()
+                    }
+                }
+            } catch (_: Throwable) {
+                failureReason = "Pemotongan latar gagal diproses di perangkat ini."
+            } finally {
                 runCatching { segmenter.close() }
             }
-
-            segmenter.process(inputImage)
-                .addOnSuccessListener { result ->
-                    runCatching { segmenter.close() }
-                    if (cont.isActive) cont.resume(result.foregroundBitmap)
-                }
-                .addOnFailureListener {
-                    runCatching { segmenter.close() }
-                    if (cont.isActive) cont.resume(null)
-                }
-                .addOnCanceledListener {
-                    runCatching { segmenter.close() }
-                    if (cont.isActive) cont.resume(null)
-                }
         }
 
-    private fun extractSwatchesFromBitmap(bitmap: Bitmap): List<DetectedColorSwatch> {
-        val palette = Palette.from(bitmap).maximumColorCount(8).generate()
+        originalBitmap.recycle()
+
+        PreviewAnalysisResult(
+            originalPreviewPath = originalPreviewFile.absolutePath,
+            cutoutPreviewPath = cutoutPath,
+            cutoutSucceeded = cutoutSucceeded,
+            cutoutFailureReason = failureReason,
+            swatchesFromCutout = swatchesFromCutout,
+            swatchesFromOriginal = swatchesFromOriginal,
+            widthPx = width,
+            heightPx = height
+        )
+    }
+
+    /**
+     * Persists the chosen final image (either transparent PNG cutout or EXIF-fixed original)
+     * plus a dedicated compressed thumbnail (max 360px) inside app internal storage.
+     */
+    suspend fun saveFinalGarmentMedia(
+        sourceFilePath: String?,
+        fallbackUri: Uri?,
+        isTransparentCutout: Boolean
+    ): SavedGarmentMedia? = withContext(Dispatchers.IO) {
+        val bitmap: Bitmap = when {
+            !sourceFilePath.isNullOrBlank() && File(sourceFilePath).exists() -> {
+                BitmapFactory.decodeFile(sourceFilePath)
+            }
+            fallbackUri != null -> {
+                decodeSampledBitmap(fallbackUri, maxSize = MAX_IMAGE_DIMENSION)
+            }
+            else -> null
+        } ?: return@withContext null
+
+        val wardrobeDir = File(context.filesDir, "wardrobe").apply { mkdirs() }
+        val stamp = System.currentTimeMillis()
+        val mainFile = File(wardrobeDir, if (isTransparentCutout) "cloth_$stamp.png" else "cloth_$stamp.jpg")
+        FileOutputStream(mainFile).use { out ->
+            if (isTransparentCutout) {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
+            } else {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            }
+        }
+
+        val thumbBitmap = createThumbnailBitmap(bitmap, maxSize = THUMBNAIL_DIMENSION)
+        val thumbFile = File(wardrobeDir, if (isTransparentCutout) "thumb_$stamp.png" else "thumb_$stamp.jpg")
+        FileOutputStream(thumbFile).use { out ->
+            if (isTransparentCutout) {
+                thumbBitmap.compress(Bitmap.CompressFormat.PNG, 85, out)
+            } else {
+                thumbBitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            }
+        }
+
+        val swatches = extractSwatchesFromOpaquePixels(thumbBitmap)
+        val dominantHex = swatches.firstOrNull()?.hex ?: "#475569"
+        val dominantTone = swatches.firstOrNull()?.tone ?: ColorTone.NEUTRAL
+        val width = bitmap.width
+        val height = bitmap.height
+
+        if (thumbBitmap !== bitmap) thumbBitmap.recycle()
+        bitmap.recycle()
+
+        SavedGarmentMedia(
+            imagePath = mainFile.absolutePath,
+            thumbnailPath = thumbFile.absolutePath,
+            dominantColorHex = dominantHex,
+            colorTone = dominantTone,
+            widthPx = width,
+            heightPx = height
+        )
+    }
+
+    private suspend fun ensureSubjectSegmenterModule(
+        segmenter: SubjectSegmenter,
+        onDownloadPercent: (Int) -> Unit
+    ): Boolean {
+        val client = ModuleInstall.getClient(context)
+        val available = withTimeoutOrNull(8_000L) {
+            suspendCancellableCoroutine { cont ->
+                client.areModulesAvailable(segmenter)
+                    .addOnSuccessListener { resp ->
+                        if (cont.isActive) cont.resume(resp.areModulesAvailable())
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                    .addOnCanceledListener {
+                        if (cont.isActive) cont.resume(false)
+                    }
+            }
+        } ?: false
+
+        if (available) return true
+
+        // Request on-demand module download via Play Services ModuleInstallClient
+        return withTimeoutOrNull(45_000L) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : InstallStatusListener {
+                    override fun onInstallStatusUpdated(update: ModuleInstallStatusUpdate) {
+                        val progress = update.progressInfo
+                        if (progress != null && progress.totalBytesToDownload > 0L) {
+                            val pct = ((progress.bytesDownloaded * 100L) / progress.totalBytesToDownload)
+                                .toInt()
+                                .coerceIn(0, 100)
+                            onDownloadPercent(pct)
+                        }
+                        when (update.installState) {
+                            ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED -> {
+                                client.unregisterListener(this)
+                                if (cont.isActive) cont.resume(true)
+                            }
+                            ModuleInstallStatusUpdate.InstallState.STATE_FAILED,
+                            ModuleInstallStatusUpdate.InstallState.STATE_CANCELED -> {
+                                client.unregisterListener(this)
+                                if (cont.isActive) cont.resume(false)
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+
+                cont.invokeOnCancellation {
+                    runCatching { client.unregisterListener(listener) }
+                }
+
+                val request = ModuleInstallRequest.newBuilder()
+                    .addApi(segmenter)
+                    .setListener(listener)
+                    .build()
+
+                client.installModules(request)
+                    .addOnSuccessListener { resp ->
+                        if (resp.areModulesAlreadyInstalled()) {
+                            runCatching { client.unregisterListener(listener) }
+                            if (cont.isActive) cont.resume(true)
+                        }
+                    }
+                    .addOnFailureListener {
+                        runCatching { client.unregisterListener(listener) }
+                        if (cont.isActive) cont.resume(false)
+                    }
+                    .addOnCanceledListener {
+                        runCatching { client.unregisterListener(listener) }
+                        if (cont.isActive) cont.resume(false)
+                    }
+            }
+        } ?: false
+    }
+
+    private suspend fun segmentForeground(
+        segmenter: SubjectSegmenter,
+        bitmap: Bitmap
+    ): Bitmap? = suspendCancellableCoroutine { cont ->
+        val inputImage = InputImage.fromBitmap(bitmap, 0)
+        segmenter.process(inputImage)
+            .addOnSuccessListener { result ->
+                if (cont.isActive) cont.resume(result.foregroundBitmap)
+            }
+            .addOnFailureListener {
+                if (cont.isActive) cont.resume(null)
+            }
+            .addOnCanceledListener {
+                if (cont.isActive) cont.resume(null)
+            }
+    }
+
+    private fun hasSubstantialOpaqueSubject(bitmap: Bitmap): Boolean {
+        val sample = createThumbnailBitmap(bitmap, maxSize = 64)
+        val pixels = IntArray(sample.width * sample.height)
+        sample.getPixels(pixels, 0, sample.width, 0, 0, sample.width, sample.height)
+        if (sample !== bitmap) sample.recycle()
+        val opaqueCount = filterOpaquePixels(pixels).size
+        return opaqueCount >= (pixels.size * 0.03f).toInt().coerceAtLeast(16)
+    }
+
+    private fun extractSwatchesFromOpaquePixels(bitmap: Bitmap): List<DetectedColorSwatch> {
+        val sample = createThumbnailBitmap(bitmap, maxSize = 160)
+        val rawPixels = IntArray(sample.width * sample.height)
+        sample.getPixels(rawPixels, 0, sample.width, 0, 0, sample.width, sample.height)
+        if (sample !== bitmap) sample.recycle()
+
+        val opaquePixels = filterOpaquePixels(rawPixels)
+        if (opaquePixels.isEmpty()) return emptyList()
+
+        // Pack opaque garment pixels into a dense opaque bitmap so Palette API ignores transparent background.
+        val side = kotlin.math.sqrt(opaquePixels.size.toDouble()).toInt().coerceAtLeast(1)
+        val count = side * side
+        val packedBitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        packedBitmap.setPixels(opaquePixels, 0, side, 0, 0, side, side)
+
+        val palette = Palette.from(packedBitmap).maximumColorCount(8).generate()
+        packedBitmap.recycle()
+
         val candidates = listOfNotNull(
             palette.dominantSwatch,
             palette.vibrantSwatch,
@@ -182,59 +351,24 @@ class ImageProcessor(private val context: Context) {
             }
             if (result.size >= 4) break
         }
+
+        if (result.isEmpty() && count > 0) {
+            val firstRgb = opaquePixels[0]
+            val hex = String.format("#%06X", 0xFFFFFF and firstRgb)
+            result.add(DetectedColorSwatch(describeColorName(firstRgb), hex, classifyTone(firstRgb)))
+        }
         return result
     }
 
-    private fun extractDominantColor(bitmap: Bitmap): Pair<String, String> {
-        val palette = Palette.from(bitmap).generate()
-        val dominantInt = palette.getDominantColor(Color.DKGRAY)
-        val hex = String.format("#%06X", 0xFFFFFF and dominantInt)
-        return hex to classifyTone(dominantInt)
+    private fun createThumbnailBitmap(source: Bitmap, maxSize: Int): Bitmap {
+        val ratio = minOf(maxSize.toFloat() / source.width, maxSize.toFloat() / source.height, 1f)
+        if (ratio >= 0.99f) return source
+        val targetW = (source.width * ratio).toInt().coerceAtLeast(1)
+        val targetH = (source.height * ratio).toInt().coerceAtLeast(1)
+        return source.scale(targetW, targetH)
     }
 
-    private fun classifyTone(colorInt: Int): String {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(colorInt, hsv)
-        val hue = hsv[0]
-        val sat = hsv[1]
-        val value = hsv[2]
-
-        return when {
-            sat < 0.18f || value < 0.22f || (value > 0.88f && sat < 0.25f) -> ColorTone.NEUTRAL
-            hue in 0f..65f || hue >= 300f -> ColorTone.WARM
-            else -> ColorTone.COOL
-        }
-    }
-
-    private fun describeColorName(colorInt: Int): String {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(colorInt, hsv)
-        val hue = hsv[0]
-        val sat = hsv[1]
-        val value = hsv[2]
-
-        if (value < 0.20f) return "Charcoal"
-        if (sat < 0.14f) {
-            return when {
-                value > 0.86f -> "Off-White"
-                value > 0.65f -> "Silver"
-                else -> "Slate"
-            }
-        }
-        return when {
-            hue < 18f || hue >= 342f -> if (value < 0.55f) "Maroon" else "Crimson"
-            hue < 42f -> if (value < 0.6f) "Espresso" else "Sand"
-            hue < 68f -> if (sat < 0.35f) "Cream" else "Mustard"
-            hue < 130f -> if (value < 0.45f) "Dark Moss" else if (sat < 0.45f) "Sage" else "Olive"
-            hue < 195f -> "Teal"
-            hue < 250f -> if (value < 0.48f) "Navy" else "Cobalt"
-            hue < 295f -> "Indigo"
-            else -> "Berry"
-        }
-    }
-
-    // Two-pass subsampled decode + EXIF rotation prevents OOM and sideways camera photos.
-    private fun decodeSampledBitmap(uri: Uri, maxSize: Int = 960): Bitmap? {
+    private fun decodeSampledBitmap(uri: Uri, maxSize: Int): Bitmap? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -259,16 +393,9 @@ class ImageProcessor(private val context: Context) {
             } ?: return null
 
             val oriented = applyExifOrientation(uri, sampled)
-            val ratio = minOf(maxSize.toFloat() / oriented.width, maxSize.toFloat() / oriented.height, 1f)
-            if (ratio >= 0.99f) {
-                oriented
-            } else {
-                val targetW = (oriented.width * ratio).toInt().coerceAtLeast(1)
-                val targetH = (oriented.height * ratio).toInt().coerceAtLeast(1)
-                val scaled = oriented.scale(targetW, targetH)
-                if (scaled !== oriented) oriented.recycle()
-                scaled
-            }
+            val scaled = createThumbnailBitmap(oriented, maxSize)
+            if (scaled !== oriented) oriented.recycle()
+            scaled
         } catch (_: Throwable) {
             null
         }
@@ -299,5 +426,68 @@ class ImageProcessor(private val context: Context) {
             if (rotated !== bitmap) bitmap.recycle()
             rotated
         }.getOrDefault(bitmap)
+    }
+
+    companion object {
+        private const val MAX_IMAGE_DIMENSION = 1024
+        private const val THUMBNAIL_DIMENSION = 360
+        const val MIN_OPAQUE_ALPHA = 160
+
+        /**
+         * Pure helper that extracts only opaque pixels (alpha >= MIN_OPAQUE_ALPHA)
+         * and forces full alpha (0xFF) for downstream Palette color extraction.
+         */
+        fun filterOpaquePixels(argbPixels: IntArray, minAlpha: Int = MIN_OPAQUE_ALPHA): IntArray {
+            val out = IntArray(argbPixels.size)
+            var count = 0
+            for (pixel in argbPixels) {
+                val alpha = (pixel ushr 24) and 0xFF
+                if (alpha >= minAlpha) {
+                    out[count++] = pixel or (0xFF shl 24)
+                }
+            }
+            return out.copyOf(count)
+        }
+
+        fun classifyTone(colorInt: Int): String {
+            val hsv = FloatArray(3)
+            Color.colorToHSV(colorInt, hsv)
+            val hue = hsv[0]
+            val sat = hsv[1]
+            val value = hsv[2]
+
+            return when {
+                sat < 0.18f || value < 0.22f || (value > 0.88f && sat < 0.25f) -> ColorTone.NEUTRAL
+                hue in 0f..65f || hue >= 300f -> ColorTone.WARM
+                else -> ColorTone.COOL
+            }
+        }
+
+        fun describeColorName(colorInt: Int): String {
+            val hsv = FloatArray(3)
+            Color.colorToHSV(colorInt, hsv)
+            val hue = hsv[0]
+            val sat = hsv[1]
+            val value = hsv[2]
+
+            if (value < 0.20f) return "Hitam"
+            if (sat < 0.14f) {
+                return when {
+                    value > 0.86f -> "Putih"
+                    value > 0.65f -> "Abu Muda"
+                    else -> "Abu Tua"
+                }
+            }
+            return when {
+                hue < 18f || hue >= 342f -> if (value < 0.55f) "Marun" else "Merah"
+                hue < 42f -> if (value < 0.6f) "Cokelat" else "Krem"
+                hue < 68f -> if (sat < 0.35f) "Beige" else "Kuning"
+                hue < 130f -> if (value < 0.45f) "Hijau Tua" else if (sat < 0.45f) "Sage" else "Zaitun"
+                hue < 195f -> "Teal"
+                hue < 250f -> if (value < 0.48f) "Navy" else "Biru"
+                hue < 295f -> "Ungu"
+                else -> "Merah Muda"
+            }
+        }
     }
 }

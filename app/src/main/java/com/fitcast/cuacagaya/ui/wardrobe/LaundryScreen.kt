@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,17 +73,24 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fitcast.cuacagaya.R
 import com.fitcast.cuacagaya.data.local.entity.ColorTone
 import com.fitcast.cuacagaya.data.local.entity.OutfitStyle
 import com.fitcast.cuacagaya.data.local.entity.WardrobeCategory
 import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
 import com.fitcast.cuacagaya.data.local.entity.WarmthLevel
 import com.fitcast.cuacagaya.data.local.entity.WeatherCacheEntity
+import com.fitcast.cuacagaya.ui.components.FitCastChip
+import com.fitcast.cuacagaya.ui.components.FitCastEmptyState
+import com.fitcast.cuacagaya.ui.components.FitCastPrimaryButton
 import com.fitcast.cuacagaya.ui.components.FitCastTopBar
 import com.fitcast.cuacagaya.ui.components.GarmentVisualImage
 import com.fitcast.cuacagaya.ui.home.CityPickerDialog
+import com.fitcast.cuacagaya.ui.home.HomeUiState
 import com.fitcast.cuacagaya.ui.home.NotificationBriefingDialog
+import com.fitcast.cuacagaya.ui.studio.FirstTimeHintCard
 import com.fitcast.cuacagaya.ui.theme.ElectricCobalt
+import com.fitcast.cuacagaya.ui.theme.FitCastDimens
 import com.fitcast.cuacagaya.ui.theme.FitCastTheme
 import com.fitcast.cuacagaya.ui.theme.LaundryRed
 import com.fitcast.cuacagaya.ui.theme.ObsidianDark
@@ -104,17 +114,23 @@ fun LaundryScreen(
     isLoadingWeather: Boolean = false,
     onAboutClick: () -> Unit = {},
     onRefreshGps: () -> Unit = {},
-    onSelectCity: (String) -> Unit = {}
+    onSelectCity: (String) -> Unit = {},
+    homeState: HomeUiState? = null,
+    onSearchCities: (String) -> Unit = {},
+    onClearCitySearch: () -> Unit = {},
+    onSelectSearchedCity: (com.fitcast.cuacagaya.data.repository.CitySearchResult) -> Unit = {},
+    onUpdateBriefing: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
+    onDismissLaundryHint: () -> Unit = {}
 ) {
-    val allItems by viewModel.allItems.collectAsStateWithLifecycle()
     val dirtyItems by viewModel.dirtyItems.collectAsStateWithLifecycle()
+    val recentlyWashedItems by viewModel.recentlyWashedItems.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
 
     var showCityDialog by remember { mutableStateOf(false) }
     var showNotificationDialog by remember { mutableStateOf(false) }
     var locationDenied by remember { mutableStateOf(false) }
-    val recentlyWashedIds = remember { mutableStateListOf<Long>() }
 
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -129,55 +145,58 @@ fun LaundryScreen(
     }
 
     LaundryScreenContent(
-        allItems = allItems,
         dirtyItems = dirtyItems,
-        recentlyWashedIds = recentlyWashedIds,
+        recentlyWashedItems = recentlyWashedItems,
         weather = weather,
         isLoadingWeather = isLoadingWeather,
+        showFirstTimeHint = homeState?.laundryHintSeen == false,
         snackbarHostState = snackbarHostState,
         onLocationClick = { showCityDialog = true },
         onNotificationClick = { showNotificationDialog = true },
         onProfileClick = onAboutClick,
+        onDismissHint = onDismissLaundryHint,
         onMarkItemWashed = { item ->
-            if (!recentlyWashedIds.contains(item.id)) {
-                recentlyWashedIds.add(0, item.id)
-            }
             viewModel.washItem(item.id)
             scope.launch {
-                snackbarHostState.showSnackbar("${item.name} selesai dicuci & siap dipakai!")
+                snackbarHostState.showSnackbar(
+                    resources.getString(R.string.laundry_toast_item_washed, item.name)
+                )
             }
         },
         onMarkAllWashed = {
-            dirtyItems.forEach { item ->
-                if (!recentlyWashedIds.contains(item.id)) {
-                    recentlyWashedIds.add(0, item.id)
-                }
-            }
             viewModel.washAll()
             scope.launch {
-                snackbarHostState.showSnackbar("Semua cucian selesai dicuci!")
+                snackbarHostState.showSnackbar(resources.getString(R.string.laundry_toast_all_washed))
             }
         }
     )
 
     if (showCityDialog) {
         CityPickerDialog(
-            currentCity = weather?.cityName ?: "Bandung",
+            currentCity = weather?.cityName.orEmpty(),
             showSettingsShortcut = locationDenied,
+            searchResults = homeState?.citySearchResults.orEmpty(),
+            isSearching = homeState?.isSearchingCities == true,
+            searchError = homeState?.citySearchError,
+            onSearchQueryChange = onSearchCities,
+            onSearchedCitySelected = { city ->
+                onSelectSearchedCity(city)
+                showCityDialog = false
+            },
             onUseGps = {
                 showCityDialog = false
                 locationLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
+                    arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION)
                 )
             },
             onCitySelected = { city ->
                 onSelectCity(city)
                 showCityDialog = false
             },
-            onDismiss = { showCityDialog = false }
+            onDismiss = {
+                onClearCitySearch()
+                showCityDialog = false
+            }
         )
     }
 
@@ -185,22 +204,27 @@ fun LaundryScreen(
         NotificationBriefingDialog(
             weather = weather,
             laundryCount = dirtyItems.size,
+            briefingEnabled = homeState?.morningBriefingEnabled == true,
+            briefingHour = homeState?.morningBriefingHour ?: 6,
+            briefingMinute = homeState?.morningBriefingMinute ?: 0,
+            onUpdateBriefing = onUpdateBriefing,
             onDismiss = { showNotificationDialog = false }
         )
     }
 }
 
 @Composable
-private fun LaundryScreenContent(
-    allItems: List<WardrobeItemEntity>,
+internal fun LaundryScreenContent(
     dirtyItems: List<WardrobeItemEntity>,
-    recentlyWashedIds: List<Long>,
+    recentlyWashedItems: List<WardrobeItemEntity>,
     weather: WeatherCacheEntity?,
     isLoadingWeather: Boolean,
+    showFirstTimeHint: Boolean = false,
     snackbarHostState: SnackbarHostState,
     onLocationClick: () -> Unit,
     onNotificationClick: () -> Unit,
     onProfileClick: () -> Unit,
+    onDismissHint: () -> Unit = {},
     onMarkItemWashed: (WardrobeItemEntity) -> Unit,
     onMarkAllWashed: () -> Unit
 ) {
@@ -208,8 +232,11 @@ private fun LaundryScreenContent(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    var selectedFilter by remember { mutableStateOf(LaundryFilterTab.ALL) }
-    var showFullHistory by remember { mutableStateOf(false) }
+    var selectedFilterName by rememberSaveable { mutableStateOf(LaundryFilterTab.ALL.name) }
+    val selectedFilter = remember(selectedFilterName) {
+        LaundryFilterTab.entries.firstOrNull { it.name == selectedFilterName } ?: LaundryFilterTab.ALL
+    }
+    var showFullHistory by rememberSaveable { mutableStateOf(false) }
     var confirmingIds by remember { mutableStateOf(emptySet<Long>()) }
     var collapsingIds by remember { mutableStateOf(emptySet<Long>()) }
 
@@ -221,26 +248,13 @@ private fun LaundryScreenContent(
             }
 
             LaundryFilterTab.DELICATE -> dirtyItems.filter { item ->
-                item.washCareTip.contains("Lembut", ignoreCase = true) ||
-                    item.washCareTip.contains("Tangan", ignoreCase = true) ||
-                    item.materialDetail.contains("Fleece", ignoreCase = true) ||
-                    item.materialDetail.contains("Linen", ignoreCase = true) ||
-                    item.materialDetail.contains("Rajut", ignoreCase = true)
+                item.warmthLevel == WarmthLevel.HEAVY || item.category == WardrobeCategory.OUTER
             }
         }
     }
 
-    val cleanItems = remember(allItems, recentlyWashedIds.toList()) {
-        val clean = allItems.filter { it.isClean && !it.isDraft }
-        val orderMap = recentlyWashedIds.withIndex().associate { it.value to it.index }
-        clean.sortedWith(
-            compareBy<WardrobeItemEntity> { orderMap[it.id] ?: Int.MAX_VALUE }
-                .thenByDescending { it.id }
-        )
-    }
-
-    val visibleCleanItems = remember(cleanItems, showFullHistory) {
-        if (showFullHistory) cleanItems else cleanItems.take(4)
+    val visibleRecentlyWashed = remember(recentlyWashedItems, showFullHistory) {
+        if (showFullHistory) recentlyWashedItems else recentlyWashedItems.take(4)
     }
 
     fun triggerAnimatedWash(item: WardrobeItemEntity) {
@@ -279,13 +293,13 @@ private fun LaundryScreenContent(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = 96.dp)
+                modifier = Modifier.padding(bottom = 16.dp)
             )
         },
         topBar = {
             FitCastTopBar(
-                cityName = weather?.cityName ?: "Bandung",
-                temperatureCelsius = weather?.temperature?.toInt() ?: 24,
+                cityName = weather?.cityName,
+                temperatureCelsius = weather?.temperature?.toInt(),
                 onLocationClick = onLocationClick,
                 onNotificationClick = onNotificationClick,
                 onProfileClick = onProfileClick,
@@ -303,17 +317,17 @@ private fun LaundryScreenContent(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 14.dp,
-                bottom = 112.dp
+                top = 16.dp,
+                bottom = 24.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header: LAUNDRY\nTRACKER + Cuci Semua CTA
+            // Header: Cucian + Cuci Semua CTA
             item(key = "laundry_header", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
                         modifier = Modifier
@@ -322,51 +336,33 @@ private fun LaundryScreenContent(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "LAUNDRY\nTRACKER",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 27.sp,
-                            lineHeight = 30.sp,
-                            letterSpacing = (-0.5).sp,
+                            text = stringResource(R.string.laundry_title),
+                            style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Kelola siklus & antrean cuci pakaian",
-                            fontFamily = PlusJakartaSans,
-                            fontSize = 13.sp,
+                            text = stringResource(R.string.laundry_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = fitColors.mutedText
                         )
                     }
 
-                    Button(
+                    FitCastPrimaryButton(
+                        text = stringResource(R.string.laundry_wash_all),
                         onClick = { triggerAnimatedWashAll() },
                         enabled = dirtyItems.isNotEmpty() && !isWashingBatch,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VoltLime,
-                            contentColor = ObsidianDark,
-                            disabledContainerColor = fitColors.softIceTint,
-                            disabledContentColor = fitColors.mutedText
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
-                        modifier = Modifier
-                            .padding(top = 6.dp)
-                            .defaultMinSize(minHeight = 46.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.LocalLaundryService,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Cuci Semua",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                    }
+                        leadingIcon = Icons.Outlined.LocalLaundryService
+                    )
+                }
+            }
+
+            if (showFirstTimeHint) {
+                item(key = "laundry_first_hint", contentType = "hint") {
+                    FirstTimeHintCard(
+                        title = stringResource(R.string.hint_laundry_title),
+                        body = stringResource(R.string.hint_laundry_body),
+                        onDismiss = onDismissHint
+                    )
                 }
             }
 
@@ -389,7 +385,10 @@ private fun LaundryScreenContent(
                                 .background(if (hasDirty) LaundryRed else SuccessGreen)
                         )
                         Text(
-                            text = if (hasDirty) "PERLU TINDAKAN SEGERA" else "SEMUA PAKAIAN BERSIH",
+                            text = stringResource(
+                                if (hasDirty) R.string.laundry_status_urgent
+                                else R.string.laundry_status_all_clean
+                            ),
                             fontFamily = PlusJakartaSans,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 11.sp,
@@ -400,23 +399,18 @@ private fun LaundryScreenContent(
 
                     Surface(
                         shape = CircleShape,
-                        color = if (hasDirty) fitColors.softDangerTint else Color(0xFFDCFCE7)
+                        color = if (hasDirty) fitColors.softDangerTint else fitColors.elevatedSurface
                     ) {
                         Text(
-                            text = "${dirtyItems.size} Item Menunggu",
+                            text = stringResource(R.string.laundry_waiting_pill, dirtyItems.size),
                             fontFamily = PlusJakartaSans,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            color = if (hasDirty) LaundryRed else SuccessGreen,
+                            color = if (hasDirty) fitColors.dangerText else fitColors.voltLime,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
                         )
                     }
                 }
-            }
-
-            // Cycle Recommendation Card with auto-calculated Water & Spin time
-            item(key = "cycle_recommendation", contentType = "cycleCard") {
-                CycleRecommendationCard(dirtyItems = dirtyItems)
             }
 
             // Filter Chips Row
@@ -427,52 +421,22 @@ private fun LaundryScreenContent(
                         key = { it.name },
                         contentType = { "laundryChip" }
                     ) { tab ->
-                        val isSelected = selectedFilter == tab
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isSelected) ObsidianDark else fitColors.softIceTint,
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 40.dp)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Tab) { selectedFilter = tab }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Text(
-                                    text = tab.label,
-                                    fontFamily = PlusJakartaSans,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    fontSize = 12.sp,
-                                    color = if (isSelected) PureWhite else fitColors.onSoftIceTint
-                                )
-                                if (tab == LaundryFilterTab.ALL) {
-                                    Box(
-                                        modifier = Modifier
-                                            .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isSelected) VoltLime else fitColors.onSoftIceTint.copy(alpha = 0.14f))
-                                            .padding(horizontal = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = dirtyItems.size.toString(),
-                                            fontFamily = PlusJakartaSans,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 10.sp,
-                                            color = if (isSelected) ObsidianDark else fitColors.onSoftIceTint
-                                        )
-                                    }
-                                }
-                            }
+                        val label = when (tab) {
+                            LaundryFilterTab.ALL -> stringResource(R.string.laundry_filter_all)
+                            LaundryFilterTab.HIGH_PRIORITY -> stringResource(R.string.laundry_filter_priority)
+                            LaundryFilterTab.DELICATE -> stringResource(R.string.laundry_filter_heavy)
                         }
+                        FitCastChip(
+                            label = label,
+                            selected = selectedFilter == tab,
+                            badgeText = if (tab == LaundryFilterTab.ALL) dirtyItems.size.toString() else null,
+                            onClick = { selectedFilterName = tab.name }
+                        )
                     }
                 }
             }
 
-            // Section header: Daftar Antrean Cuci
+            // Section header: Antrean Cucian
             item(key = "queue_section_header", contentType = "sectionHeader") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -480,17 +444,13 @@ private fun LaundryScreenContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Daftar Antrean Cuci",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 17.sp,
+                        text = stringResource(R.string.laundry_queue_title),
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "${filteredDirty.size} Pakaian",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
+                        text = stringResource(R.string.laundry_waiting_count, filteredDirty.size),
+                        style = MaterialTheme.typography.bodySmall,
                         color = fitColors.mutedText
                     )
                 }
@@ -499,54 +459,11 @@ private fun LaundryScreenContent(
             // Laundry Queue Items or Empty State
             if (filteredDirty.isEmpty()) {
                 item(key = "empty_laundry_queue", contentType = "emptyQueue") {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, fitColors.subtleBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFDCFCE7)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    tint = SuccessGreen,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                            Text(
-                                text = if (dirtyItems.isEmpty()) {
-                                    "Keranjang cucian kosong!"
-                                } else {
-                                    "Tidak ada pakaian di filter ini"
-                                },
-                                fontFamily = PlusJakartaSans,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (dirtyItems.isEmpty()) {
-                                    "Seluruh koleksi lemarimu bersih dan siap dipadukan hari ini."
-                                } else {
-                                    "Pilih tab Semua Perlu Dicuci untuk melihat seluruh antrean."
-                                },
-                                fontFamily = PlusJakartaSans,
-                                fontSize = 12.sp,
-                                color = fitColors.mutedText
-                            )
-                        }
-                    }
+                    FitCastEmptyState(
+                        icon = Icons.Filled.CheckCircle,
+                        title = stringResource(R.string.laundry_empty_title),
+                        subtitle = stringResource(R.string.laundry_empty_subtitle)
+                    )
                 }
             } else {
                 items(
@@ -571,243 +488,82 @@ private fun LaundryScreenContent(
                 }
             }
 
-            // Section header: Baru Saja Dicuci + 10 Bersih + Riwayat >
-            item(key = "clean_section_header", contentType = "sectionHeader") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Baru Saja Dicuci",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 17.sp,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = fitColors.softIceTint
-                        ) {
-                            Text(
-                                text = "${cleanItems.size} Bersih",
-                                fontFamily = PlusJakartaSans,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = fitColors.onSoftIceTint,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
+            // Section header: Baru Saja Dicuci (hanya tampil jika ada riwayat cuci nyata)
+            if (recentlyWashedItems.isNotEmpty()) {
+                item(key = "clean_section_header", contentType = "sectionHeader") {
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 36.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button) { showFullHistory = !showFullHistory }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (showFullHistory) "Ringkas" else "Riwayat",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = ElectricCobalt
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = ElectricCobalt,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            // Compact clean item cards with smooth placement animation
-            items(
-                items = visibleCleanItems,
-                key = { "clean_${it.id}" },
-                contentType = { "cleanItemCard" }
-            ) { item ->
-                RecentlyWashedCompactCard(
-                    item = item,
-                    modifier = Modifier.animateItem()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CycleRecommendationCard(dirtyItems: List<WardrobeItemEntity>) {
-    val fitColors = FitCastTheme.colors
-    val count = dirtyItems.size
-    val waterLiters = if (count == 0) 0 else 10 + dirtyItems.sumOf { item ->
-        when (item.warmthLevel) {
-            WarmthLevel.HEAVY -> 5
-            WarmthLevel.MEDIUM -> 4
-            else -> 3
-        }
-    }
-    val spinMinutes = if (count == 0) 0 else 25 + dirtyItems.sumOf { item ->
-        when (item.warmthLevel) {
-            WarmthLevel.HEAVY -> 6
-            WarmthLevel.MEDIUM -> 5
-            else -> 4
-        }
-    }
-
-    val summaryText = remember(dirtyItems) {
-        when (dirtyItems.size) {
-            0 -> "Semua pakaian bersih. Tidak perlu menjalankan siklus mesin cuci hari ini."
-            1 -> "${dirtyItems[0].name} telah mencapai batas frekuensi pakai dan siap dicuci."
-            2 -> "${dirtyItems[0].name} & ${dirtyItems[1].name} telah mencapai batas frekuensi pakai."
-            else -> "${dirtyItems[0].name}, ${dirtyItems[1].name} & ${dirtyItems.size - 2} lainnya siap dicuci."
-        }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, fitColors.subtleBorder),
-        shadowElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(fitColors.softIceTint),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WaterDrop,
-                        contentDescription = null,
-                        tint = ElectricCobalt,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Rekomendasi Siklus Hari Ini",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Icon(
-                            imageVector = Icons.Outlined.Verified,
-                            contentDescription = null,
-                            tint = ElectricCobalt,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Text(
-                        text = summaryText,
-                        fontFamily = PlusJakartaSans,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = fitColors.mutedText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Pale blue auto-calculated metrics sub-box (#EEF2FF)
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = fitColors.softIceTint,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Eco,
-                            contentDescription = null,
-                            tint = fitColors.mutedText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
-                                text = "Estimasi Air",
-                                fontFamily = PlusJakartaSans,
-                                fontSize = 11.sp,
-                                color = fitColors.mutedText
-                            )
-                            Text(
-                                text = if (count == 0) "0 Liter (Siaga)" else "$waterLiters Liter (Eco)",
+                                text = stringResource(R.string.laundry_recent_title),
                                 fontFamily = PlusJakartaSans,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface
+                                fontSize = 17.sp,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
+                            Surface(
+                                shape = CircleShape,
+                                color = fitColors.softIceTint
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.laundry_recent_done_pill, recentlyWashedItems.size),
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = fitColors.onSoftIceTint,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.LocalLaundryService,
-                            contentDescription = null,
-                            tint = fitColors.mutedText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Waktu Putar",
-                                fontFamily = PlusJakartaSans,
-                                fontSize = 11.sp,
-                                color = fitColors.mutedText
-                            )
-                            Text(
-                                text = "$spinMinutes Menit",
-                                fontFamily = PlusJakartaSans,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                        if (recentlyWashedItems.size > 4) {
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = FitCastDimens.MinTouchTarget)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { showFullHistory = !showFullHistory }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (showFullHistory) R.string.laundry_history_collapse
+                                        else R.string.laundry_history_expand
+                                    ),
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = ElectricCobalt
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = ElectricCobalt,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
+                }
+
+                items(
+                    items = visibleRecentlyWashed,
+                    key = { "clean_${it.id}" },
+                    contentType = { "cleanItemCard" }
+                ) { item ->
+                    RecentlyWashedCompactCard(
+                        item = item,
+                        modifier = Modifier.animateItem()
+                    )
                 }
             }
         }
@@ -822,19 +578,18 @@ private fun LaundryQueueCard(
 ) {
     val fitColors = FitCastTheme.colors
     val categoryDisplay = when (item.category) {
-        WardrobeCategory.TOP -> "Atasan"
-        WardrobeCategory.OUTER -> "Outerwear"
-        WardrobeCategory.BOTTOM -> "Bawahan"
-        WardrobeCategory.SHOES -> "Sepatu"
-        else -> "Aksesoris"
+        WardrobeCategory.TOP -> stringResource(R.string.category_top)
+        WardrobeCategory.OUTER -> stringResource(R.string.category_outer)
+        WardrobeCategory.BOTTOM -> stringResource(R.string.category_bottom)
+        WardrobeCategory.SHOES -> stringResource(R.string.category_shoes)
+        else -> stringResource(R.string.category_accessory)
     }
-    val reasonText = when (item.category) {
-        WardrobeCategory.OUTER -> "Batas pakai outerwear selesai"
-        WardrobeCategory.TOP -> "Batas pakai tercapai (Berkeringat)"
-        else -> "Batas pakai tercapai"
+    val warmthDisplay = when (item.warmthLevel) {
+        WarmthLevel.LIGHT -> stringResource(R.string.warmth_light)
+        WarmthLevel.HEAVY -> stringResource(R.string.warmth_heavy)
+        else -> stringResource(R.string.warmth_medium)
     }
-    val careTip = item.washCareTip.ifBlank { "Air Dingin (30°C)" }
-    val useTempIcon = careTip.contains("Air", ignoreCase = true) || careTip.contains("°C")
+    val reasonText = stringResource(R.string.laundry_limit_reached, item.wearCount, item.maxWearBeforeWash)
     val progressFraction = (item.wearCount.toFloat() / item.maxWearBeforeWash.coerceAtLeast(1)).coerceIn(0f, 1f)
 
     val buttonBg by animateColorAsState(
@@ -888,7 +643,7 @@ private fun LaundryQueueCard(
                             .padding(6.dp)
                     ) {
                         Text(
-                            text = "LAUNDRY",
+                            text = stringResource(R.string.wardrobe_badge_laundry_caps),
                             fontFamily = PlusJakartaSans,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 9.sp,
@@ -914,7 +669,7 @@ private fun LaundryQueueCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$categoryDisplay • ${item.materialDetail.ifBlank { "Katun" }}",
+                        text = "$categoryDisplay • $warmthDisplay",
                         fontFamily = PlusJakartaSans,
                         fontSize = 12.sp,
                         color = fitColors.mutedText,
@@ -955,7 +710,7 @@ private fun LaundryQueueCard(
                     }
 
                     Text(
-                        text = if (isConfirmingDone) "Menandai bersih..." else reasonText,
+                        text = if (isConfirmingDone) stringResource(R.string.laundry_marking_clean) else reasonText,
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.Medium,
                         fontSize = 11.sp,
@@ -978,13 +733,13 @@ private fun LaundryQueueCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = if (useTempIcon) Icons.Outlined.Thermostat else Icons.Outlined.Checkroom,
+                        imageVector = Icons.Outlined.Checkroom,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = careTip,
+                        text = item.colorName.ifBlank { categoryDisplay },
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp,
@@ -1001,8 +756,8 @@ private fun LaundryQueueCard(
                         containerColor = buttonBg,
                         contentColor = buttonContentColor
                     ),
-                    contentPadding = PaddingValues(horizontal = 15.dp, vertical = 9.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                    contentPadding = PaddingValues(horizontal = 15.dp, vertical = 10.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = FitCastDimens.MinTouchTarget)
                 ) {
                     Icon(
                         imageVector = if (isConfirmingDone) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
@@ -1011,7 +766,10 @@ private fun LaundryQueueCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isConfirmingDone) "Bersih!" else "Selesai Cuci",
+                        text = stringResource(
+                            if (isConfirmingDone) R.string.laundry_done_confirm
+                            else R.string.laundry_mark_done
+                        ),
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -1070,7 +828,7 @@ private fun RecentlyWashedCompactCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Tersimpan di ${item.storageLocation.ifBlank { "Lemari Utama" }}",
+                    text = item.colorName.ifBlank { item.category },
                     fontFamily = PlusJakartaSans,
                     fontSize = 12.sp,
                     color = fitColors.mutedText,
@@ -1090,7 +848,7 @@ private fun RecentlyWashedCompactCard(
                     modifier = Modifier.size(17.dp)
                 )
                 Text(
-                    text = "Siap Pakai",
+                    text = stringResource(R.string.laundry_ready_to_wear),
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
@@ -1101,73 +859,13 @@ private fun RecentlyWashedCompactCard(
     }
 }
 
-@Preview(showBackground = true, widthDp = 390, heightDp = 960)
+@Preview(showBackground = true, widthDp = 390, heightDp = 760)
 @Composable
-private fun LaundryScreenPreview() {
-    val dirty1 = WardrobeItemEntity(
-        id = 1,
-        name = "Kaos Hitam Basic",
-        category = WardrobeCategory.TOP,
-        warmthLevel = WarmthLevel.LIGHT,
-        style = OutfitStyle.CASUAL,
-        colorHex = "#1E293B",
-        colorTone = ColorTone.NEUTRAL,
-        wearCount = 1,
-        maxWearBeforeWash = 1,
-        isClean = false,
-        materialDetail = "Katun Combed 30s",
-        colorName = "Charcoal",
-        washCareTip = "Air Dingin (30°C)",
-        storageLocation = "Laci Atasan"
-    )
-    val dirty2 = WardrobeItemEntity(
-        id = 2,
-        name = "Hoodie Abu Tua",
-        category = WardrobeCategory.OUTER,
-        warmthLevel = WarmthLevel.HEAVY,
-        style = OutfitStyle.CASUAL,
-        colorHex = "#475569",
-        colorTone = ColorTone.NEUTRAL,
-        wearCount = 4,
-        maxWearBeforeWash = 4,
-        isClean = false,
-        materialDetail = "Fleece Tebal 360gsm",
-        colorName = "Slate",
-        washCareTip = "Putaran Lembut",
-        storageLocation = "Lemari Utama"
-    )
-    val clean1 = WardrobeItemEntity(
-        id = 3,
-        name = "Jaket Parasut Teal",
-        category = WardrobeCategory.OUTER,
-        warmthLevel = WarmthLevel.HEAVY,
-        style = OutfitStyle.SPORT,
-        colorHex = "#0F766E",
-        colorTone = ColorTone.COOL,
-        wearCount = 1,
-        maxWearBeforeWash = 5,
-        isClean = true,
-        storageLocation = "Lemari Utama"
-    )
-    val clean2 = WardrobeItemEntity(
-        id = 4,
-        name = "Kaos Katun Putih",
-        category = WardrobeCategory.TOP,
-        warmthLevel = WarmthLevel.LIGHT,
-        style = OutfitStyle.CASUAL,
-        colorHex = "#F8FAFC",
-        colorTone = ColorTone.NEUTRAL,
-        wearCount = 0,
-        maxWearBeforeWash = 1,
-        isClean = true,
-        storageLocation = "Laci Atasan"
-    )
-
-    FitCastTheme(darkTheme = false) {
+private fun LaundryScreenEmptyPreview() {
+    FitCastTheme(darkTheme = true) {
         LaundryScreenContent(
-            allItems = listOf(dirty1, dirty2, clean1, clean2),
-            dirtyItems = listOf(dirty1, dirty2),
-            recentlyWashedIds = emptyList(),
+            dirtyItems = emptyList(),
+            recentlyWashedItems = emptyList(),
             weather = null,
             isLoadingWeather = false,
             snackbarHostState = remember { SnackbarHostState() },

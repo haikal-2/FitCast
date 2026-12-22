@@ -13,6 +13,6 @@ class ExampleInstrumentedTest {
     @Test
     fun useAppContext() {
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.fitcast.cuacagaya", appContext.packageName)
+        assertEquals("app.project.kelompokgaul", appContext.packageName)
     }
 }

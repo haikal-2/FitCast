@@ -77,6 +77,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +87,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -97,18 +100,23 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fitcast.cuacagaya.R
 import com.fitcast.cuacagaya.data.local.entity.ColorTone
 import com.fitcast.cuacagaya.data.local.entity.OutfitStyle
 import com.fitcast.cuacagaya.data.local.entity.WardrobeCategory
 import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
 import com.fitcast.cuacagaya.data.local.entity.WarmthLevel
 import com.fitcast.cuacagaya.data.local.entity.WeatherCacheEntity
+import com.fitcast.cuacagaya.ui.components.FitCastConfirmDialog
+import com.fitcast.cuacagaya.ui.components.FitCastEmptyState
 import com.fitcast.cuacagaya.ui.components.FitCastTopBar
 import com.fitcast.cuacagaya.ui.components.GarmentVisualImage
 import com.fitcast.cuacagaya.ui.components.parseGarmentColor
 import com.fitcast.cuacagaya.ui.home.CityPickerDialog
+import com.fitcast.cuacagaya.ui.home.HomeUiState
 import com.fitcast.cuacagaya.ui.home.NotificationBriefingDialog
 import com.fitcast.cuacagaya.ui.theme.ElectricCobalt
+import com.fitcast.cuacagaya.ui.theme.FitCastDimens
 import com.fitcast.cuacagaya.ui.theme.FitCastTheme
 import com.fitcast.cuacagaya.ui.theme.LaundryRed
 import com.fitcast.cuacagaya.ui.theme.ObsidianDark
@@ -119,41 +127,46 @@ import kotlinx.coroutines.launch
 
 private val AiBannerDark = Color(0xFF1E262B)
 
-private enum class WardrobeSortOption(val label: String) {
-    RECENT("Terbaru"),
-    LAUNDRY_FIRST("Status Laundry"),
-    MOST_WORN("Sering Dipakai"),
-    NAME_ASC("Nama A-Z")
+private enum class WardrobeSortOption(@param:androidx.annotation.StringRes val labelRes: Int) {
+    RECENT(R.string.wardrobe_sort_recent),
+    LAUNDRY_FIRST(R.string.wardrobe_sort_laundry),
+    MOST_WORN(R.string.wardrobe_sort_worn),
+    NAME_ASC(R.string.wardrobe_sort_name)
 }
 
-private enum class CleanFilterOption(val label: String) {
-    ALL("Semua Status"),
-    CLEAN_ONLY("Hanya Bersih"),
-    LAUNDRY_ONLY("Perlu Laundry")
+private enum class CleanFilterOption(@param:androidx.annotation.StringRes val labelRes: Int) {
+    ALL(R.string.wardrobe_filter_all_status),
+    CLEAN_ONLY(R.string.wardrobe_filter_clean_only),
+    LAUNDRY_ONLY(R.string.wardrobe_filter_laundry_only)
 }
 
 @Composable
 fun WardrobeScreen(
     viewModel: WardrobeViewModel,
     onAddClick: () -> Unit,
+    onEditClick: (Long) -> Unit = {},
     weather: WeatherCacheEntity? = null,
     isLoadingWeather: Boolean = false,
     onAboutClick: () -> Unit = {},
     onRefreshGps: () -> Unit = {},
-    onSelectCity: (String) -> Unit = {}
+    onSelectCity: (String) -> Unit = {},
+    homeState: HomeUiState? = null,
+    onSearchCities: (String) -> Unit = {},
+    onClearCitySearch: () -> Unit = {},
+    onSelectSearchedCity: (com.fitcast.cuacagaya.data.repository.CitySearchResult) -> Unit = {},
+    onUpdateBriefing: (Boolean, Int, Int) -> Unit = { _, _, _ -> }
 ) {
     val items by viewModel.allItems.collectAsStateWithLifecycle()
-    val draftItems by viewModel.draftItems.collectAsStateWithLifecycle()
     val recentlyAdded by viewModel.recentlyAdded.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val resources = LocalResources.current
 
     var showCityDialog by remember { mutableStateOf(false) }
     var showNotificationDialog by remember { mutableStateOf(false) }
-    var showDraftsDialog by remember { mutableStateOf(false) }
     var locationDenied by remember { mutableStateOf(false) }
-    var editingItem by remember { mutableStateOf<WardrobeItemEntity?>(null) }
+    var pendingDeleteItem by remember { mutableStateOf<WardrobeItemEntity?>(null) }
 
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -169,13 +182,11 @@ fun WardrobeScreen(
 
     WardrobeScreenContent(
         items = items,
-        draftCount = draftItems.size,
         recentlyAdded = recentlyAdded,
         weather = weather,
         isLoadingWeather = isLoadingWeather,
         snackbarHostState = snackbarHostState,
         onAddClick = onAddClick,
-        onOpenDrafts = { showDraftsDialog = true },
         onDismissRecentlyAdded = viewModel::clearRecentlyAdded,
         onLocationClick = { showCityDialog = true },
         onNotificationClick = { showNotificationDialog = true },
@@ -185,40 +196,44 @@ fun WardrobeScreen(
             viewModel.toggleLaundryStatus(item)
             scope.launch {
                 val msg = if (item.isClean) {
-                    "${item.name} dipindahkan ke Laundry"
+                    resources.getString(R.string.wardrobe_toast_moved_laundry, item.name)
                 } else {
-                    "${item.name} ditandai Bersih"
+                    resources.getString(R.string.wardrobe_toast_marked_clean, item.name)
                 }
                 snackbarHostState.showSnackbar(msg)
             }
         },
-        onEditItem = { editingItem = it },
-        onDeleteItem = { item ->
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            viewModel.deleteItem(item)
-            scope.launch { snackbarHostState.showSnackbar("${item.name} dihapus dari lemari") }
-        },
+        onEditItem = { item -> onEditClick(item.id) },
+        onDeleteItem = { item -> pendingDeleteItem = item },
         onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
     )
 
     if (showCityDialog) {
         CityPickerDialog(
-            currentCity = weather?.cityName ?: "Bandung",
+            currentCity = weather?.cityName.orEmpty(),
             showSettingsShortcut = locationDenied,
+            searchResults = homeState?.citySearchResults.orEmpty(),
+            isSearching = homeState?.isSearchingCities == true,
+            searchError = homeState?.citySearchError,
+            onSearchQueryChange = onSearchCities,
+            onSearchedCitySelected = { city ->
+                onSelectSearchedCity(city)
+                showCityDialog = false
+            },
             onUseGps = {
                 showCityDialog = false
                 locationLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
+                    arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION)
                 )
             },
             onCitySelected = { city ->
                 onSelectCity(city)
                 showCityDialog = false
             },
-            onDismiss = { showCityDialog = false }
+            onDismiss = {
+                onClearCitySearch()
+                showCityDialog = false
+            }
         )
     }
 
@@ -226,49 +241,41 @@ fun WardrobeScreen(
         NotificationBriefingDialog(
             weather = weather,
             laundryCount = items.count { !it.isClean },
+            briefingEnabled = homeState?.morningBriefingEnabled == true,
+            briefingHour = homeState?.morningBriefingHour ?: 6,
+            briefingMinute = homeState?.morningBriefingMinute ?: 0,
+            onUpdateBriefing = onUpdateBriefing,
             onDismiss = { showNotificationDialog = false }
         )
     }
 
-    if (showDraftsDialog) {
-        DraftsManagerDialog(
-            drafts = draftItems,
-            onPublish = { draft ->
-                viewModel.publishDraft(draft)
-                scope.launch { snackbarHostState.showSnackbar("${draft.name} dipublikasikan ke Lemari") }
-                if (draftItems.size <= 1) showDraftsDialog = false
+    pendingDeleteItem?.let { item ->
+        FitCastConfirmDialog(
+            title = stringResource(R.string.wardrobe_delete_confirm_title),
+            body = stringResource(R.string.wardrobe_delete_confirm_body, item.name),
+            confirmLabel = stringResource(R.string.action_delete),
+            isDestructive = true,
+            onConfirm = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.deleteItem(item)
+                pendingDeleteItem = null
+                scope.launch {
+                    snackbarHostState.showSnackbar(resources.getString(R.string.wardrobe_toast_deleted, item.name))
+                }
             },
-            onDelete = { draft ->
-                viewModel.deleteItem(draft)
-                if (draftItems.size <= 1) showDraftsDialog = false
-            },
-            onDismiss = { showDraftsDialog = false }
-        )
-    }
-
-    editingItem?.let { item ->
-        EditWardrobeItemDialog(
-            item = item,
-            onDismiss = { editingItem = null },
-            onSave = { updated ->
-                viewModel.updateItem(updated)
-                editingItem = null
-                scope.launch { snackbarHostState.showSnackbar("${updated.name} diperbarui") }
-            }
+            onDismiss = { pendingDeleteItem = null }
         )
     }
 }
 
 @Composable
-private fun WardrobeScreenContent(
+internal fun WardrobeScreenContent(
     items: List<WardrobeItemEntity>,
-    draftCount: Int,
     recentlyAdded: RecentlyAddedHighlight?,
     weather: WeatherCacheEntity?,
     isLoadingWeather: Boolean,
     snackbarHostState: SnackbarHostState,
     onAddClick: () -> Unit,
-    onOpenDrafts: () -> Unit,
     onDismissRecentlyAdded: () -> Unit,
     onLocationClick: () -> Unit,
     onNotificationClick: () -> Unit,
@@ -280,17 +287,24 @@ private fun WardrobeScreenContent(
 ) {
     val fitColors = FitCastTheme.colors
     val haptic = LocalHapticFeedback.current
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("ALL") }
-    var sortOption by remember { mutableStateOf(WardrobeSortOption.RECENT) }
-    var cleanFilter by remember { mutableStateOf(CleanFilterOption.ALL) }
+    val resources = LocalResources.current
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf("ALL") }
+    var sortOptionName by rememberSaveable { mutableStateOf(WardrobeSortOption.RECENT.name) }
+    var cleanFilterName by rememberSaveable { mutableStateOf(CleanFilterOption.ALL.name) }
+    val sortOption = remember(sortOptionName) {
+        WardrobeSortOption.entries.firstOrNull { it.name == sortOptionName } ?: WardrobeSortOption.RECENT
+    }
+    val cleanFilter = remember(cleanFilterName) {
+        CleanFilterOption.entries.firstOrNull { it.name == cleanFilterName } ?: CleanFilterOption.ALL
+    }
 
     // Auto-select newly saved item's category when returning from AddItemScreen
     LaunchedEffect(recentlyAdded?.itemId) {
         if (recentlyAdded != null) {
             selectedCategory = recentlyAdded.category
             searchQuery = ""
-            cleanFilter = CleanFilterOption.ALL
+            cleanFilterName = CleanFilterOption.ALL.name
         }
     }
 
@@ -311,7 +325,7 @@ private fun WardrobeScreenContent(
                 if (searchQuery.isBlank()) true
                 else item.name.contains(searchQuery, ignoreCase = true) ||
                     item.colorName.contains(searchQuery, ignoreCase = true) ||
-                    item.materialDetail.contains(searchQuery, ignoreCase = true) ||
+                    item.styleTags.contains(searchQuery, ignoreCase = true) ||
                     item.style.contains(searchQuery, ignoreCase = true)
             }
             .let { seq ->
@@ -331,12 +345,12 @@ private fun WardrobeScreenContent(
 
     val categoryOptions = remember {
         listOf(
-            "ALL" to "Semua",
-            WardrobeCategory.TOP to "Atasan",
-            WardrobeCategory.OUTER to "Outer",
-            WardrobeCategory.BOTTOM to "Bawahan",
-            WardrobeCategory.SHOES to "Sepatu",
-            WardrobeCategory.ACCESSORY to "Aksesoris"
+            "ALL" to R.string.category_all,
+            WardrobeCategory.TOP to R.string.category_top,
+            WardrobeCategory.OUTER to R.string.category_outer,
+            WardrobeCategory.BOTTOM to R.string.category_bottom,
+            WardrobeCategory.SHOES to R.string.category_shoes,
+            WardrobeCategory.ACCESSORY to R.string.category_accessory
         )
     }
 
@@ -345,13 +359,13 @@ private fun WardrobeScreenContent(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = 96.dp)
+                modifier = Modifier.padding(bottom = 16.dp)
             )
         },
         topBar = {
             FitCastTopBar(
-                cityName = weather?.cityName ?: "Bandung",
-                temperatureCelsius = weather?.temperature?.toInt() ?: 24,
+                cityName = weather?.cityName,
+                temperatureCelsius = weather?.temperature?.toInt(),
                 onLocationClick = onLocationClick,
                 onNotificationClick = onNotificationClick,
                 onProfileClick = onProfileClick,
@@ -373,8 +387,8 @@ private fun WardrobeScreenContent(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 14.dp,
-                    bottom = 172.dp
+                    top = 16.dp,
+                    bottom = 88.dp
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -391,7 +405,7 @@ private fun WardrobeScreenContent(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "LEMARI",
+                                text = stringResource(R.string.wardrobe_header_caps),
                                 fontFamily = PlusJakartaSans,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 28.sp,
@@ -414,7 +428,7 @@ private fun WardrobeScreenContent(
                                             .background(ElectricCobalt)
                                     )
                                     Text(
-                                        text = "${items.size} ITEM",
+                                        text = stringResource(R.string.wardrobe_item_count_caps, items.size),
                                         fontFamily = PlusJakartaSans,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 11.sp,
@@ -427,24 +441,24 @@ private fun WardrobeScreenContent(
 
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(FitCastDimens.MinTouchTarget)
                                 .clip(CircleShape)
                                 .background(fitColors.softIceTint)
                                 .clickable(
                                     role = Role.Button,
-                                    onClickLabel = "Urutkan pakaian"
+                                    onClickLabel = stringResource(R.string.wardrobe_sort_cd)
                                 ) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     val entries = WardrobeSortOption.entries
                                     val next = entries[(sortOption.ordinal + 1) % entries.size]
-                                    sortOption = next
-                                    onShowMessage("Urutan: ${next.label}")
+                                    sortOptionName = next.name
+                                    onShowMessage(resources.getString(R.string.wardrobe_toast_sort, resources.getString(next.labelRes)))
                                 },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwapVert,
-                                contentDescription = "Urutkan",
+                                contentDescription = stringResource(R.string.wardrobe_sort_cd),
                                 tint = fitColors.onSoftIceTint,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -456,12 +470,14 @@ private fun WardrobeScreenContent(
                 if (recentlyAdded != null) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "auto_added_banner", contentType = "autoBanner") {
                         val catLabel = when (recentlyAdded.category) {
-                            WardrobeCategory.TOP -> "Atasan"
-                            WardrobeCategory.OUTER -> "Outer"
-                            WardrobeCategory.BOTTOM -> "Bawahan"
-                            WardrobeCategory.SHOES -> "Sepatu"
-                            else -> "Aksesoris"
+                            WardrobeCategory.TOP -> stringResource(R.string.category_top)
+                            WardrobeCategory.OUTER -> stringResource(R.string.category_outer)
+                            WardrobeCategory.BOTTOM -> stringResource(R.string.category_bottom)
+                            WardrobeCategory.SHOES -> stringResource(R.string.category_shoes)
+                            else -> stringResource(R.string.category_accessory)
                         }
+                        val addedPrefix = stringResource(R.string.wardrobe_banner_added_prefix)
+                        val addedSuffix = stringResource(R.string.wardrobe_banner_added_suffix, catLabel)
                         AnimatedVisibility(
                             visible = true,
                             enter = slideInVertically() + fadeIn(tween(240)),
@@ -498,10 +514,10 @@ private fun WardrobeScreenContent(
                                         Text(
                                             text = buildAnnotatedString {
                                                 withStyle(SpanStyle(color = VoltLime, fontWeight = FontWeight.Bold)) {
-                                                    append("Pakaian baru ditambahkan")
+                                                    append(addedPrefix)
                                                 }
                                                 withStyle(SpanStyle(color = PureWhite.copy(alpha = 0.88f))) {
-                                                    append(" ke koleksi '$catLabel'")
+                                                    append(addedSuffix)
                                                 }
                                             },
                                             fontFamily = PlusJakartaSans,
@@ -513,7 +529,7 @@ private fun WardrobeScreenContent(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Surface(shape = CircleShape, color = VoltLime) {
                                         Text(
-                                            text = "AUTO",
+                                            text = stringResource(R.string.wardrobe_badge_auto),
                                             fontFamily = PlusJakartaSans,
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 9.sp,
@@ -557,7 +573,7 @@ private fun WardrobeScreenContent(
                             ) {
                                 if (searchQuery.isEmpty()) {
                                     Text(
-                                        text = "Cari baju, jaket, atau sepatu...",
+                                        text = stringResource(R.string.wardrobe_search_hint),
                                         fontFamily = PlusJakartaSans,
                                         fontSize = 14.sp,
                                         color = fitColors.mutedText,
@@ -581,39 +597,46 @@ private fun WardrobeScreenContent(
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(
                                     onClick = { searchQuery = "" },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(FitCastDimens.MinTouchTarget)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Hapus pencarian",
+                                        contentDescription = stringResource(R.string.wardrobe_clear_search_cd),
                                         tint = fitColors.mutedText,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(FitCastDimens.MinTouchTarget)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (cleanFilter == CleanFilterOption.ALL) fitColors.softIceTint
-                                        else ObsidianDark
-                                    )
                                     .clickable(role = Role.Button) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         val entries = CleanFilterOption.entries
                                         val next = entries[(cleanFilter.ordinal + 1) % entries.size]
-                                        cleanFilter = next
-                                        onShowMessage("Filter: ${next.label}")
+                                        cleanFilterName = next.name
+                                        onShowMessage(resources.getString(R.string.wardrobe_toast_filter, resources.getString(next.labelRes)))
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Tune,
-                                    contentDescription = "Filter status",
-                                    tint = if (cleanFilter == CleanFilterOption.ALL) fitColors.onSoftIceTint else VoltLime,
-                                    modifier = Modifier.size(17.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (cleanFilter == CleanFilterOption.ALL) fitColors.softIceTint
+                                            else ObsidianDark
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Tune,
+                                        contentDescription = stringResource(R.string.wardrobe_filter_cd),
+                                        tint = if (cleanFilter == CleanFilterOption.ALL) fitColors.onSoftIceTint else VoltLime,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -626,7 +649,7 @@ private fun WardrobeScreenContent(
                             items = categoryOptions,
                             key = { it.first },
                             contentType = { "categoryChip" }
-                        ) { (key, label) ->
+                        ) { (key, labelRes) ->
                             val isSelected = selectedCategory == key
                             val isNewlyAddedCategory = recentlyAdded?.category == key
                             Surface(
@@ -638,7 +661,7 @@ private fun WardrobeScreenContent(
                                     else -> BorderStroke(1.dp, fitColors.subtleBorder)
                                 },
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = 40.dp)
+                                    .defaultMinSize(minHeight = FitCastDimens.MinTouchTarget)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Tab) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -649,7 +672,7 @@ private fun WardrobeScreenContent(
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp),
+                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
@@ -662,7 +685,7 @@ private fun WardrobeScreenContent(
                                         )
                                     }
                                     Text(
-                                        text = label,
+                                        text = stringResource(labelRes),
                                         fontFamily = PlusJakartaSans,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                                         fontSize = 13.sp,
@@ -671,7 +694,7 @@ private fun WardrobeScreenContent(
                                     if (isNewlyAddedCategory) {
                                         Surface(shape = CircleShape, color = VoltLime) {
                                             Text(
-                                                text = "BARU",
+                                                text = stringResource(R.string.wardrobe_badge_new),
                                                 fontFamily = PlusJakartaSans,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 9.sp,
@@ -725,7 +748,7 @@ private fun WardrobeScreenContent(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "ML Kit Auto-Cut",
+                                        text = stringResource(R.string.wardrobe_ai_banner_title),
                                         fontFamily = PlusJakartaSans,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
@@ -737,7 +760,7 @@ private fun WardrobeScreenContent(
                                         color = VoltLime
                                     ) {
                                         Text(
-                                            text = "AI",
+                                            text = stringResource(R.string.wardrobe_ai_banner_badge),
                                             fontFamily = PlusJakartaSans,
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 10.sp,
@@ -747,7 +770,7 @@ private fun WardrobeScreenContent(
                                     }
                                 }
                                 Text(
-                                    text = "Hapus latar & deteksi warna otomatis",
+                                    text = stringResource(R.string.wardrobe_ai_banner_subtitle),
                                     fontFamily = PlusJakartaSans,
                                     fontWeight = FontWeight.Normal,
                                     fontSize = 11.sp,
@@ -763,11 +786,11 @@ private fun WardrobeScreenContent(
                                     containerColor = VoltLime,
                                     contentColor = ObsidianDark
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = FitCastDimens.MinTouchTarget)
                             ) {
                                 Text(
-                                    text = "+ Tambah",
+                                    text = stringResource(R.string.wardrobe_ai_banner_cta),
                                     fontFamily = PlusJakartaSans,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
@@ -778,90 +801,25 @@ private fun WardrobeScreenContent(
                     }
                 }
 
-                // Saved Drafts quick-access bar when drafts exist
-                if (draftCount > 0) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "drafts_bar", contentType = "draftsBar") {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = fitColors.softIceTint,
-                            border = BorderStroke(1.dp, fitColors.subtleBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable(role = Role.Button, onClick = onOpenDrafts)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.BookmarkBorder,
-                                        contentDescription = null,
-                                        tint = ElectricCobalt,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "$draftCount Draft Pakaian Tersimpan",
-                                        fontFamily = PlusJakartaSans,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = fitColors.onSoftIceTint
-                                    )
-                                }
-                                Text(
-                                    text = "Kelola",
-                                    fontFamily = PlusJakartaSans,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = ElectricCobalt
-                                )
-                            }
-                        }
-                    }
-                }
-
                 // Empty state or 2-column garment grid
                 if (filtered.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "empty_wardrobe", contentType = "empty") {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, fitColors.subtleBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Checkroom,
-                                    contentDescription = null,
-                                    tint = fitColors.mutedText,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Text(
-                                    text = "Tidak ada pakaian yang cocok",
-                                    fontFamily = PlusJakartaSans,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
-                                )
-                                Text(
-                                    text = "Coba ubah filter pencarian atau tambahkan koleksi baru ke lemari.",
-                                    fontFamily = PlusJakartaSans,
-                                    fontSize = 12.sp,
-                                    color = fitColors.mutedText
-                                )
-                            }
+                        if (items.isEmpty()) {
+                            FitCastEmptyState(
+                                icon = Icons.Outlined.Checkroom,
+                                title = stringResource(R.string.wardrobe_empty_title),
+                                subtitle = stringResource(R.string.wardrobe_empty_subtitle),
+                                actionLabel = stringResource(R.string.action_add_item),
+                                onActionClick = onAddClick,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        } else {
+                            FitCastEmptyState(
+                                icon = Icons.Outlined.Search,
+                                title = stringResource(R.string.wardrobe_search_empty_title),
+                                subtitle = stringResource(R.string.wardrobe_search_empty_subtitle),
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
                         }
                     }
                 } else {
@@ -881,22 +839,21 @@ private fun WardrobeScreenContent(
                 }
             }
 
-            // Circular Volt Lime FAB positioned cleanly above Floating Bottom Nav
+            // Circular Volt Lime FAB cleanly positioned above docked bottom navigation bar
             FloatingActionButton(
                 onClick = onAddClick,
                 shape = CircleShape,
                 containerColor = VoltLime,
                 contentColor = ObsidianDark,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp),
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 18.dp, bottom = 94.dp)
+                    .padding(16.dp)
                     .size(56.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Add,
-                    contentDescription = "Tambah Pakaian",
+                    contentDescription = stringResource(R.string.wardrobe_add_fab_cd),
                     modifier = Modifier.size(26.dp)
                 )
             }
@@ -939,12 +896,12 @@ fun WardrobeItemCard(
 
     val reachedLimit = !item.isClean || item.wearCount >= item.maxWearBeforeWash
     val categoryDisplay = when (item.category) {
-        WardrobeCategory.TOP -> "ATASAN"
-        WardrobeCategory.BOTTOM -> "BAWAHAN"
-        WardrobeCategory.OUTER -> "OUTER"
-        WardrobeCategory.SHOES -> "SEPATU"
-        else -> "AKSESORIS"
-    }
+        WardrobeCategory.TOP -> stringResource(R.string.category_top)
+        WardrobeCategory.BOTTOM -> stringResource(R.string.category_bottom)
+        WardrobeCategory.OUTER -> stringResource(R.string.category_outer)
+        WardrobeCategory.SHOES -> stringResource(R.string.category_shoes)
+        else -> stringResource(R.string.category_accessory)
+    }.uppercase()
     val styleDisplay = item.style.lowercase().replaceFirstChar { it.uppercase() }
 
     Surface(
@@ -1008,9 +965,9 @@ fun WardrobeItemCard(
                         }
                         Text(
                             text = when {
-                                !item.isClean -> "LAUNDRY"
-                                isNewlyAdded -> "BARU • BERSIH"
-                                else -> "BERSIH"
+                                !item.isClean -> stringResource(R.string.wardrobe_badge_laundry_caps)
+                                isNewlyAdded -> stringResource(R.string.wardrobe_badge_new_clean)
+                                else -> stringResource(R.string.wardrobe_badge_clean_caps)
                             },
                             fontFamily = PlusJakartaSans,
                             fontWeight = FontWeight.ExtraBold,
@@ -1021,28 +978,28 @@ fun WardrobeItemCard(
                     }
                 }
 
-                // Top-right circular overflow menu
+                // Top-right circular overflow menu with full 48dp touch target
                 Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
+                    modifier = Modifier.align(Alignment.TopEnd)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(PureWhite.copy(alpha = 0.92f))
-                            .clickable(role = Role.Button, onClickLabel = "Menu opsi ${item.name}") {
-                                menuExpanded = true
-                            },
-                        contentAlignment = Alignment.Center
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(FitCastDimens.MinTouchTarget)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = "Menu lainnya",
-                            tint = ObsidianDark,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianDark.copy(alpha = 0.85f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreHoriz,
+                                contentDescription = stringResource(R.string.garment_menu_cd, item.name),
+                                tint = PureWhite,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
                     DropdownMenu(
@@ -1051,7 +1008,12 @@ fun WardrobeItemCard(
                     ) {
                         DropdownMenuItem(
                             text = {
-                                Text(if (item.isClean) "Tandai Kotor / Laundry" else "Tandai Bersih")
+                                Text(
+                                    stringResource(
+                                        if (item.isClean) R.string.wardrobe_mark_laundry
+                                        else R.string.wardrobe_mark_clean
+                                    )
+                                )
                             },
                             leadingIcon = {
                                 Icon(
@@ -1065,7 +1027,7 @@ fun WardrobeItemCard(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Edit") },
+                            text = { Text(stringResource(R.string.action_edit)) },
                             leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
@@ -1073,7 +1035,7 @@ fun WardrobeItemCard(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Hapus", color = LaundryRed) },
+                            text = { Text(stringResource(R.string.action_delete), color = LaundryRed) },
                             leadingIcon = {
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = LaundryRed)
                             },
@@ -1100,7 +1062,7 @@ fun WardrobeItemCard(
                     color = fitColors.mutedText
                 )
                 Text(
-                    text = "Pakai ${item.wearCount}/${item.maxWearBeforeWash}",
+                    text = stringResource(R.string.wear_count_ratio, item.wearCount, item.maxWearBeforeWash),
                     fontFamily = PlusJakartaSans,
                     fontWeight = if (reachedLimit) FontWeight.Bold else FontWeight.Medium,
                     fontSize = 11.sp,
@@ -1137,7 +1099,7 @@ fun WardrobeItemCard(
                             .border(1.dp, fitColors.subtleBorder, CircleShape)
                     )
                     Text(
-                        text = item.colorName.ifBlank { "Netral" },
+                        text = item.colorName.ifBlank { stringResource(R.string.wardrobe_color_neutral) },
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.Medium,
                         fontSize = 11.sp,
@@ -1165,195 +1127,17 @@ fun WardrobeItemCard(
     }
 }
 
-@Composable
-private fun EditWardrobeItemDialog(
-    item: WardrobeItemEntity,
-    onDismiss: () -> Unit,
-    onSave: (WardrobeItemEntity) -> Unit
-) {
-    var name by remember(item) { mutableStateOf(item.name) }
-    var storage by remember(item) { mutableStateOf(item.storageLocation) }
-    var maxWear by remember(item) { mutableIntStateOf(item.maxWearBeforeWash) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Edit Pakaian",
-                fontFamily = PlusJakartaSans,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nama Pakaian") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = storage,
-                    onValueChange = { storage = it },
-                    label = { Text("Lokasi Simpan") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Batas Pakai", fontFamily = PlusJakartaSans, fontWeight = FontWeight.SemiBold)
-                    WearLimitStepper(
-                        value = maxWear,
-                        onDecrement = { if (maxWear > 1) maxWear-- },
-                        onIncrement = { if (maxWear < 10) maxWear++ }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        onSave(
-                            item.copy(
-                                name = name.trim(),
-                                storageLocation = storage.trim().ifBlank { item.storageLocation },
-                                maxWearBeforeWash = maxWear
-                            )
-                        )
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = VoltLime, contentColor = ObsidianDark)
-            ) {
-                Text("Simpan", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
-        }
-    )
-}
-
-@Composable
-private fun DraftsManagerDialog(
-    drafts: List<WardrobeItemEntity>,
-    onPublish: (WardrobeItemEntity) -> Unit,
-    onDelete: (WardrobeItemEntity) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Draft Pakaian (${drafts.size})",
-                fontFamily = PlusJakartaSans,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            if (drafts.isEmpty()) {
-                Text("Tidak ada draft tersimpan.")
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    drafts.forEach { draft ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = FitCastTheme.colors.softIceTint,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = draft.name,
-                                        fontFamily = PlusJakartaSans,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = FitCastTheme.colors.onSoftIceTint,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${draft.category} • ${draft.colorName.ifBlank { "Netral" }}",
-                                        fontFamily = PlusJakartaSans,
-                                        fontSize = 11.sp,
-                                        color = FitCastTheme.colors.mutedText
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(onClick = { onPublish(draft) }) {
-                                        Text("Simpan", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    }
-                                    IconButton(onClick = { onDelete(draft) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = "Hapus draft",
-                                            tint = LaundryRed,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup") }
-        }
-    )
-}
-
 @Preview(showBackground = true, widthDp = 390, heightDp = 860)
 @Composable
-private fun WardrobeScreenAutoFilterPreview() {
-    val newlyAdded = WardrobeItemEntity(
-        id = 99,
-        name = "Utility Overshirt Olive",
-        category = WardrobeCategory.OUTER,
-        warmthLevel = WarmthLevel.MEDIUM,
-        style = OutfitStyle.CASUAL,
-        colorHex = "#3D5A40",
-        colorTone = ColorTone.COOL,
-        wearCount = 0,
-        maxWearBeforeWash = 3,
-        isClean = true,
-        colorName = "Olive"
-    )
-    val existingOuter = WardrobeItemEntity(
-        id = 1,
-        name = "Jaket Parasut Teal",
-        category = WardrobeCategory.OUTER,
-        warmthLevel = WarmthLevel.HEAVY,
-        style = OutfitStyle.SPORT,
-        colorHex = "#0F766E",
-        colorTone = ColorTone.COOL,
-        wearCount = 1,
-        maxWearBeforeWash = 5,
-        isClean = true,
-        colorName = "Teal"
-    )
-
-    FitCastTheme(darkTheme = false) {
+private fun WardrobeScreenEmptyPreview() {
+    FitCastTheme(darkTheme = true) {
         WardrobeScreenContent(
-            items = listOf(newlyAdded, existingOuter),
-            draftCount = 1,
-            recentlyAdded = RecentlyAddedHighlight(99, newlyAdded.name, WardrobeCategory.OUTER),
+            items = emptyList(),
+            recentlyAdded = null,
             weather = null,
             isLoadingWeather = false,
             snackbarHostState = remember { SnackbarHostState() },
             onAddClick = {},
-            onOpenDrafts = {},
             onDismissRecentlyAdded = {},
             onLocationClick = {},
             onNotificationClick = {},

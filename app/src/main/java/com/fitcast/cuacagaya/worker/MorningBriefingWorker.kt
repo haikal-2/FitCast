@@ -18,9 +18,11 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.fitcast.cuacagaya.R
 import com.fitcast.cuacagaya.data.local.FitCastDatabase
+import com.fitcast.cuacagaya.data.preferences.UserPreferencesRepository
 import com.fitcast.cuacagaya.data.remote.WeatherApiService
 import com.fitcast.cuacagaya.data.repository.WeatherRepository
 import com.fitcast.cuacagaya.domain.engine.OutfitRecommendationEngine
+import kotlinx.coroutines.flow.first
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -31,6 +33,9 @@ class MorningBriefingWorker(
 
     override suspend fun doWork(): Result {
         return try {
+            val prefs = UserPreferencesRepository(applicationContext).preferences.first()
+            if (!prefs.morningBriefingEnabled) return Result.success()
+
             val db = FitCastDatabase.getInstance(applicationContext)
             val weatherRepo = WeatherRepository(
                 applicationContext,
@@ -38,19 +43,24 @@ class MorningBriefingWorker(
                 db.weatherDao()
             )
 
-            weatherRepo.refreshWeatherByCurrentLocation()
+            val refreshed = weatherRepo.refreshWeatherByCurrentLocation()
+            if (refreshed.isFailure && !prefs.lastCityName.isNullOrBlank()) {
+                weatherRepo.refreshWeatherByCity(prefs.lastCityName)
+            }
+
             val weather = db.weatherDao().getCachedWeather() ?: return Result.success()
-            val items = db.wardrobeDao().getAllItemsOnce()
+            val items = db.wardrobeDao().getAllItemsOnce(prefs.activeOwnerId)
             val engine = OutfitRecommendationEngine()
             val rec = engine.recommend(weather, items)
 
-            val outfitSummary = listOfNotNull(rec.top?.name, rec.outer?.name, rec.bottom?.name)
+            val greeting = greetingForHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+            val outfitSummary = listOfNotNull(rec.top?.name, rec.outer?.name, rec.bottom?.name, rec.shoes?.name)
                 .joinToString(" + ")
-                .ifBlank { "Cek lemari digitalmu sekarang" }
+                .ifBlank { "Tambahkan pakaian ke lemari untuk rekomendasi harian" }
 
-            val title = "FitCast Pagi: ${weather.cityName} ${weather.temperature.toInt()}°C"
+            val title = "$greeting • ${weather.cityName} ${weather.temperature.toInt()}°C"
             val body = "${weather.weatherDescription}. Saran: $outfitSummary.${
-                if (rec.bringUmbrella) " Jangan lupa bawa payung atau jas hujan!" else ""
+                if (rec.bringUmbrella) " Jangan lupa bawa payung atau jas hujan." else ""
             }"
 
             showNotification(title, body)
@@ -64,7 +74,7 @@ class MorningBriefingWorker(
         val channelId = "fitcast_morning_briefing"
         val channel = NotificationChannel(
             channelId,
-            "Briefing Outfit Pagi",
+            "Ringkasan Outfit Harian",
             NotificationManager.IMPORTANCE_DEFAULT
         )
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
@@ -91,12 +101,22 @@ class MorningBriefingWorker(
     }
 
     companion object {
-        fun scheduleDailyMorning(context: Context, hour: Int = 6, minute: Int = 30) {
+        private const val WORK_NAME = "FitCastMorningBriefing"
+
+        internal fun greetingForHour(hourOfDay: Int): String = when (hourOfDay) {
+            in 4..10 -> "Selamat Pagi"
+            in 11..14 -> "Selamat Siang"
+            in 15..17 -> "Selamat Sore"
+            else -> "Selamat Malam"
+        }
+
+        fun scheduleDailyMorning(context: Context, hour: Int = 6, minute: Int = 0) {
             val now = Calendar.getInstance()
             val target = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, hour)
-                set(Calendar.MINUTE, minute)
+                set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+                set(Calendar.MINUTE, minute.coerceIn(0, 59))
                 set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
                 if (before(now)) add(Calendar.DAY_OF_MONTH, 1)
             }
             val initialDelay = target.timeInMillis - now.timeInMillis
@@ -109,10 +129,14 @@ class MorningBriefingWorker(
                 .build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                "FitCastMorningBriefing",
-                ExistingPeriodicWorkPolicy.KEEP,
+                WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request
             )
+        }
+
+        fun cancelDailyMorning(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
         }
     }
 }

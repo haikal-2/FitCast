@@ -1,11 +1,5 @@
 package com.fitcast.cuacagaya.ui.navigation
 
-import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,73 +7,76 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.fitcast.cuacagaya.ui.components.FitCastFloatingBottomNav
+import androidx.navigation.navArgument
+import com.fitcast.cuacagaya.data.preferences.UserPreferences
+import com.fitcast.cuacagaya.data.preferences.UserPreferencesRepository
+import com.fitcast.cuacagaya.ui.auth.AuthViewModel
+import com.fitcast.cuacagaya.ui.components.FitCastBottomNavBar
 import com.fitcast.cuacagaya.ui.components.FitCastTab
 import com.fitcast.cuacagaya.ui.home.HomeScreen
 import com.fitcast.cuacagaya.ui.home.HomeViewModel
-import com.fitcast.cuacagaya.ui.onboarding.AboutScreen
+import com.fitcast.cuacagaya.ui.onboarding.AuthScreen
 import com.fitcast.cuacagaya.ui.onboarding.OnboardingScreen
+import com.fitcast.cuacagaya.ui.onboarding.ProfileScreen
 import com.fitcast.cuacagaya.ui.studio.StudioScreen
 import com.fitcast.cuacagaya.ui.wardrobe.AddItemScreen
 import com.fitcast.cuacagaya.ui.wardrobe.LaundryScreen
 import com.fitcast.cuacagaya.ui.wardrobe.WardrobeScreen
 import com.fitcast.cuacagaya.ui.wardrobe.WardrobeViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun FitCastAppRoot(
+    authViewModel: AuthViewModel,
     homeViewModel: HomeViewModel,
-    wardrobeViewModel: WardrobeViewModel
+    wardrobeViewModel: WardrobeViewModel,
+    userPreferences: UserPreferencesRepository
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("fitcast_prefs", Context.MODE_PRIVATE) }
-    var showOnboarding by remember { mutableStateOf(!prefs.getBoolean("onboarding_done", false)) }
+    val prefs by userPreferences.preferences.collectAsStateWithLifecycle(initialValue = null)
+    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
-    if (showOnboarding) {
+    val loadedPrefs: UserPreferences = prefs ?: return
+
+    // Step 1: 3-slide Onboarding
+    if (!loadedPrefs.onboardingCompleted) {
         OnboardingScreen(
             onFinish = {
-                prefs.edit { putBoolean("onboarding_done", true) }
-                showOnboarding = false
+                scope.launch {
+                    userPreferences.setOnboardingCompleted(true)
+                }
             }
         )
         return
     }
 
-    // Request Android 13+ notification permission once after onboarding for 06:30 Morning Briefing.
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        prefs.edit { putBoolean("notif_perm_requested", true) }
-    }
-
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !prefs.getBoolean("notif_perm_requested", false) &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+    // Step 2: Sign-in or Continue as Guest
+    if (!loadedPrefs.authPromptSeen && !authState.isSignedIn) {
+        AuthScreen(
+            authState = authState,
+            onSignInWithGoogle = { authViewModel.signInWithGoogle(context) },
+            onContinueAsGuest = { authViewModel.continueAsGuest() },
+            onClearMessage = authViewModel::clearMessage
+        )
+        return
     }
 
     val navController = rememberNavController()
@@ -101,39 +98,63 @@ fun FitCastAppRoot(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            if (currentTab != null) {
+                FitCastBottomNavBar(
+                    selectedTab = currentTab,
+                    onTabSelected = { tab -> navigateToTab(tab.route) },
+                    laundryCount = dirtyItems.size
+                )
+            }
+        }
+    ) { rootPadding ->
         NavHost(
             navController = navController,
             startDestination = FitCastTab.HOME.route,
             enterTransition = { fadeIn(animationSpec = tween(200)) },
             exitTransition = { fadeOut(animationSpec = tween(160)) },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(rootPadding)
         ) {
             composable(FitCastTab.HOME.route) {
                 HomeScreen(
                     viewModel = homeViewModel,
-                    onAboutClick = { navController.navigate("about") },
+                    onAboutClick = { navController.navigate("profile") },
                     onNavigateToWardrobe = { navigateToTab(FitCastTab.WARDROBE.route) },
                     onNavigateToStudio = { navigateToTab(FitCastTab.STUDIO.route) },
-                    onNavigateToLaundry = { navigateToTab(FitCastTab.LAUNDRY.route) }
+                    onNavigateToLaundry = { navigateToTab(FitCastTab.LAUNDRY.route) },
+                    onAddItemClick = { navController.navigate("add_item") }
                 )
             }
             composable(FitCastTab.STUDIO.route) {
                 StudioScreen(
                     viewModel = homeViewModel,
                     onNavigateToWardrobe = { navigateToTab(FitCastTab.WARDROBE.route) },
-                    onAboutClick = { navController.navigate("about") }
+                    onAboutClick = { navController.navigate("profile") },
+                    onAddItemClick = { navController.navigate("add_item") }
                 )
             }
             composable(FitCastTab.WARDROBE.route) {
                 WardrobeScreen(
                     viewModel = wardrobeViewModel,
                     onAddClick = { navController.navigate("add_item") },
+                    onEditClick = { itemId -> navController.navigate("edit_item/$itemId") },
                     weather = homeState.weather,
                     isLoadingWeather = homeState.isLoadingWeather,
-                    onAboutClick = { navController.navigate("about") },
+                    onAboutClick = { navController.navigate("profile") },
                     onRefreshGps = homeViewModel::refreshWeatherByGps,
-                    onSelectCity = homeViewModel::refreshWeatherByCity
+                    onSelectCity = homeViewModel::refreshWeatherByCity,
+                    homeState = homeState,
+                    onSearchCities = homeViewModel::searchCities,
+                    onClearCitySearch = homeViewModel::clearCitySearch,
+                    onSelectSearchedCity = homeViewModel::selectSearchedCity,
+                    onUpdateBriefing = { enabled, hour, minute ->
+                        homeViewModel.updateMorningBriefing(context, enabled, hour, minute)
+                    }
                 )
             }
             composable(
@@ -156,18 +177,46 @@ fun FitCastAppRoot(
                     }
                 )
             }
+            composable(
+                route = "edit_item/{itemId}",
+                arguments = listOf(navArgument("itemId") { type = NavType.LongType }),
+                enterTransition = {
+                    slideInVertically(animationSpec = tween(280), initialOffsetY = { it / 5 }) +
+                        fadeIn(animationSpec = tween(240))
+                },
+                popExitTransition = {
+                    slideOutVertically(animationSpec = tween(240), targetOffsetY = { it / 5 }) +
+                        fadeOut(animationSpec = tween(200))
+                }
+            ) { backStackEntry ->
+                val itemId = backStackEntry.arguments?.getLong("itemId")
+                AddItemScreen(
+                    viewModel = wardrobeViewModel,
+                    editItemId = itemId,
+                    onBack = { navController.popBackStack() },
+                    onNavigateToWardrobe = { navController.popBackStack() }
+                )
+            }
             composable(FitCastTab.LAUNDRY.route) {
                 LaundryScreen(
                     viewModel = wardrobeViewModel,
                     weather = homeState.weather,
                     isLoadingWeather = homeState.isLoadingWeather,
-                    onAboutClick = { navController.navigate("about") },
+                    onAboutClick = { navController.navigate("profile") },
                     onRefreshGps = homeViewModel::refreshWeatherByGps,
-                    onSelectCity = homeViewModel::refreshWeatherByCity
+                    onSelectCity = homeViewModel::refreshWeatherByCity,
+                    homeState = homeState,
+                    onSearchCities = homeViewModel::searchCities,
+                    onClearCitySearch = homeViewModel::clearCitySearch,
+                    onSelectSearchedCity = homeViewModel::selectSearchedCity,
+                    onUpdateBriefing = { enabled, hour, minute ->
+                        homeViewModel.updateMorningBriefing(context, enabled, hour, minute)
+                    },
+                    onDismissLaundryHint = homeViewModel::dismissLaundryHint
                 )
             }
             composable(
-                route = "about",
+                route = "profile",
                 enterTransition = {
                     slideInHorizontally(animationSpec = tween(240), initialOffsetX = { it / 4 }) +
                         fadeIn(animationSpec = tween(220))
@@ -177,17 +226,21 @@ fun FitCastAppRoot(
                         fadeOut(animationSpec = tween(180))
                 }
             ) {
-                AboutScreen(onBack = { navController.popBackStack() })
+                ProfileScreen(
+                    authState = authState,
+                    homeState = homeState,
+                    onBack = { navController.popBackStack() },
+                    onSignInWithGoogle = { authViewModel.signInWithGoogle(context) },
+                    onSignOut = { authViewModel.signOut(context) },
+                    onDeleteAccount = { authViewModel.deleteAccount(context) },
+                    onDeleteLocalData = { authViewModel.deleteAllLocalData() },
+                    onRepeatGuide = { authViewModel.repeatGuides() },
+                    onUpdateBriefing = { enabled, hour, minute ->
+                        homeViewModel.updateMorningBriefing(context, enabled, hour, minute)
+                    },
+                    onClearAuthMessage = authViewModel::clearMessage
+                )
             }
-        }
-
-        if (currentTab != null) {
-            FitCastFloatingBottomNav(
-                selectedTab = currentTab,
-                onTabSelected = { tab -> navigateToTab(tab.route) },
-                laundryCount = dirtyItems.size,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
         }
     }
 }

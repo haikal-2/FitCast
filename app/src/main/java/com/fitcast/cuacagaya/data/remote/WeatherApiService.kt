@@ -1,5 +1,6 @@
 package com.fitcast.cuacagaya.data.remote
 
+import com.fitcast.cuacagaya.data.remote.dto.GeoCityDto
 import com.fitcast.cuacagaya.data.remote.dto.WeatherResponseDto
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -25,6 +26,13 @@ interface WeatherApiService {
         @Query("units") units: String = "metric",
         @Query("lang") lang: String = "id"
     ): WeatherResponseDto
+
+    @GET("geo/1.0/direct")
+    suspend fun searchCities(
+        @Query("q") query: String,
+        @Query("limit") limit: Int = 6,
+        @Query("appid") apiKey: String
+    ): List<GeoCityDto>
 
     companion object {
         private const val BASE_URL = "https://api.openweathermap.org/"

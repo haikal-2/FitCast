@@ -1,15 +1,6 @@
 package com.fitcast.cuacagaya.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,16 +9,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -45,16 +34,18 @@ import androidx.compose.material.icons.rounded.DryCleaning
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalLaundryService
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,142 +53,138 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.fitcast.cuacagaya.ui.theme.CanvasLight
-import com.fitcast.cuacagaya.ui.theme.ElectricCobalt
+import com.fitcast.cuacagaya.R
+import com.fitcast.cuacagaya.ui.theme.FitCastDimens
 import com.fitcast.cuacagaya.ui.theme.FitCastTheme
 import com.fitcast.cuacagaya.ui.theme.FitCastWordmarkTextStyle
-import com.fitcast.cuacagaya.ui.theme.LaundryRed
-import com.fitcast.cuacagaya.ui.theme.ObsidianDark
-import com.fitcast.cuacagaya.ui.theme.PlusJakartaSans
-import com.fitcast.cuacagaya.ui.theme.PureWhite
-import com.fitcast.cuacagaya.ui.theme.SurfaceCardDark
-import com.fitcast.cuacagaya.ui.theme.VoltLime
 
 enum class FitCastTab(
     val route: String,
-    val label: String,
+    @param:StringRes val labelRes: Int,
     val unselectedIcon: ImageVector,
     val selectedIcon: ImageVector
 ) {
-    HOME("home", "Beranda", Icons.Outlined.Home, Icons.Rounded.Home),
-    STUDIO("studio", "Studio", Icons.Outlined.DryCleaning, Icons.Rounded.DryCleaning),
-    WARDROBE("wardrobe", "Lemari", Icons.Outlined.Checkroom, Icons.Rounded.Checkroom),
-    LAUNDRY("laundry", "Laundry", Icons.Outlined.LocalLaundryService, Icons.Rounded.LocalLaundryService)
+    HOME("home", R.string.nav_home, Icons.Outlined.Home, Icons.Rounded.Home),
+    STUDIO("studio", R.string.nav_studio, Icons.Outlined.DryCleaning, Icons.Rounded.DryCleaning),
+    WARDROBE("wardrobe", R.string.nav_wardrobe, Icons.Outlined.Checkroom, Icons.Rounded.Checkroom),
+    LAUNDRY("laundry", R.string.nav_laundry, Icons.Outlined.LocalLaundryService, Icons.Rounded.LocalLaundryService)
 }
 
 @Composable
 fun FitCastTopBar(
-    cityName: String,
-    temperatureCelsius: Int,
+    cityName: String?,
+    temperatureCelsius: Int?,
     onLocationClick: () -> Unit,
     onNotificationClick: () -> Unit,
     onProfileClick: () -> Unit,
     modifier: Modifier = Modifier,
     isLoadingWeather: Boolean = false,
-    hasUnreadNotification: Boolean = true,
-    notificationBadgeColor: Color = ElectricCobalt,
-    weatherIconTint: Color = VoltLime
+    hasUnreadNotification: Boolean = false,
+    notificationBadgeColor: Color = FitCastTheme.colors.electricCobalt,
+    weatherIconTint: Color = FitCastTheme.colors.voltLime
 ) {
-    val pillBackground = PureWhite.copy(alpha = 0.08f)
-    val pillBorder = PureWhite.copy(alpha = 0.14f)
+    val colors = FitCastTheme.colors
+    val hasWeather = !cityName.isNullOrBlank() && temperatureCelsius != null
+    val pillText = if (hasWeather) {
+        stringResource(R.string.topbar_city_temp, cityName, temperatureCelsius)
+    } else {
+        stringResource(R.string.topbar_choose_city)
+    }
+    val pillCd = if (hasWeather) {
+        stringResource(R.string.topbar_location_cd, pillText)
+    } else {
+        stringResource(R.string.topbar_location_empty_cd)
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = ObsidianDark,
-        contentColor = PureWhite
+        color = colors.obsidianChrome,
+        contentColor = MaterialTheme.colorScheme.onBackground
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "FITCAST",
-                style = FitCastWordmarkTextStyle,
-                color = PureWhite,
-                maxLines = 1,
-                softWrap = false
-            )
-
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = FitCastDimens.Grid2, vertical = FitCastDimens.Grid1),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FitCastDimens.Grid1)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = pillBackground,
-                    border = BorderStroke(1.dp, pillBorder),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 40.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = "Pilih kota atau perbarui GPS",
-                            onClick = onLocationClick
-                        )
-                        .semantics {
-                            contentDescription = "Lokasi cuaca $cityName $temperatureCelsius derajat Celsius. Ketuk untuk memilih kota atau GPS."
-                        }
+                Text(
+                    text = stringResource(R.string.topbar_brand),
+                    style = FitCastWordmarkTextStyle,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    softWrap = false
+                )
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(FitCastDimens.RadiusCard),
+                        color = colors.darkCardSurface,
+                        border = BorderStroke(1.dp, colors.subtleBorder),
+                        modifier = Modifier
+                            .heightIn(min = FitCastDimens.MinTouchTarget)
+                            .clip(RoundedCornerShape(FitCastDimens.RadiusCard))
+                            .clickable(role = Role.Button, onClick = onLocationClick)
+                            .semantics { contentDescription = pillCd }
                     ) {
-                        if (isLoadingWeather) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = VoltLime
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Cloud,
-                                contentDescription = null,
-                                tint = weatherIconTint,
-                                modifier = Modifier.size(16.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isLoadingWeather) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.voltLime
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Cloud,
+                                    contentDescription = null,
+                                    tint = weatherIconTint,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = pillText,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = "$cityName • $temperatureCelsius°C",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            lineHeight = 16.sp,
-                            color = PureWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
-            }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TopBarCircleIconButton(
-                    icon = Icons.Outlined.Notifications,
-                    contentDescription = if (hasUnreadNotification) {
-                        "Notifikasi, ada pembaruan belum dibaca"
-                    } else {
-                        "Notifikasi"
-                    },
-                    onClick = onNotificationClick,
-                    showBadgeDot = hasUnreadNotification,
-                    badgeDotColor = notificationBadgeColor
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TopBarCircleIconButton(
+                        icon = Icons.Outlined.Notifications,
+                        contentDescription = stringResource(
+                            if (hasUnreadNotification) R.string.topbar_notifications_unread_cd
+                            else R.string.topbar_notifications_cd
+                        ),
+                        onClick = onNotificationClick,
+                        showBadgeDot = hasUnreadNotification,
+                        badgeDotColor = notificationBadgeColor
+                    )
 
-                TopBarCircleIconButton(
-                    icon = Icons.Outlined.Person,
-                    contentDescription = "Profil dan Tentang FitCast",
-                    onClick = onProfileClick
-                )
+                    TopBarCircleIconButton(
+                        icon = Icons.Outlined.Person,
+                        contentDescription = stringResource(R.string.topbar_profile_cd),
+                        onClick = onProfileClick
+                    )
+                }
             }
+            HorizontalDivider(color = colors.subtleBorder)
         }
     }
 }
@@ -208,12 +195,12 @@ private fun TopBarCircleIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     showBadgeDot: Boolean = false,
-    badgeDotColor: Color = ElectricCobalt
+    badgeDotColor: Color = FitCastTheme.colors.electricCobalt
 ) {
-    // 48dp touch area wrapping the 40dp visual circle meets Android accessibility targets.
+    val colors = FitCastTheme.colors
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(FitCastDimens.MinTouchTarget)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
@@ -223,14 +210,14 @@ private fun TopBarCircleIconButton(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(SurfaceCardDark)
-                .border(1.dp, PureWhite.copy(alpha = 0.14f), CircleShape),
+                .background(colors.darkCardSurface)
+                .border(1.dp, colors.subtleBorder, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = PureWhite,
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(20.dp)
             )
             if (showBadgeDot) {
@@ -238,163 +225,111 @@ private fun TopBarCircleIconButton(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .offset(x = (-7).dp, y = 7.dp)
-                        .size(9.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
                         .background(badgeDotColor)
-                        .border(1.5.dp, ObsidianDark, CircleShape)
+                        .border(1.5.dp, colors.obsidianChrome, CircleShape)
                 )
             }
         }
     }
 }
 
+/**
+ * Permanent docked bottom navigation bar that never overlaps screen content
+ * and always displays labels for all 4 destinations: Beranda, Studio, Lemari, Cucian.
+ */
 @Composable
-fun FitCastFloatingBottomNav(
+fun FitCastBottomNavBar(
     selectedTab: FitCastTab,
     onTabSelected: (FitCastTab) -> Unit,
     laundryCount: Int,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center
+    val colors = FitCastTheme.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = colors.darkCardSurface,
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(68.dp),
-            shape = RoundedCornerShape(999.dp),
-            color = ObsidianDark,
-            shadowElevation = 14.dp,
-            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.08f))
-        ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(color = colors.subtleBorder)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
+                    .padding(horizontal = FitCastDimens.Grid1, vertical = FitCastDimens.Grid1)
                     .selectableGroup(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FitCastTab.entries.forEach { tab ->
                     val isSelected = tab == selectedTab
                     val badgeCount = if (tab == FitCastTab.LAUNDRY) laundryCount else 0
-
-                    FloatingNavTabItem(
-                        tab = tab,
-                        isSelected = isSelected,
-                        badgeCount = badgeCount,
-                        onClick = { onTabSelected(tab) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FloatingNavTabItem(
-    tab: FitCastTab,
-    isSelected: Boolean,
-    badgeCount: Int,
-    onClick: () -> Unit
-) {
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) VoltLime else Color.Transparent,
-        animationSpec = tween(durationMillis = 220),
-        label = "navTabContainerColor"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (isSelected) ObsidianDark else PureWhite.copy(alpha = 0.68f),
-        animationSpec = tween(durationMillis = 200),
-        label = "navTabContentColor"
-    )
-    val horizontalPadding by animateDpAsState(
-        targetValue = if (isSelected) 18.dp else 12.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "navTabHorizontalPadding"
-    )
-
-    val a11yLabel = if (badgeCount > 0) {
-        "${tab.label}, $badgeCount pakaian perlu dicuci"
-    } else {
-        tab.label
-    }
-
-    Box(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 50.dp)
-            .clip(CircleShape)
-            .background(containerColor)
-            .selectable(
-                selected = isSelected,
-                onClick = onClick,
-                role = Role.Tab
-            )
-            .semantics { contentDescription = a11yLabel }
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-            .padding(horizontal = horizontalPadding, vertical = 12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        AnimatedContent(
-            targetState = isSelected,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(120))
-            },
-            label = "navTabContent"
-        ) { active ->
-            if (active) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = tab.selectedIcon,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(21.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = tab.label,
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        lineHeight = 16.sp,
-                        color = contentColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    if (badgeCount > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        LaundryCountBadge(count = badgeCount)
+                    val label = stringResource(tab.labelRes)
+                    val badgeCd = if (badgeCount > 0) {
+                        ", " + stringResource(R.string.nav_laundry_badge_cd, badgeCount)
+                    } else {
+                        ""
                     }
-                }
-            } else {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = tab.unselectedIcon,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    if (badgeCount > 0) {
-                        LaundryCountBadge(
-                            count = badgeCount,
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = FitCastDimens.MinTouchTarget)
+                            .clip(RoundedCornerShape(FitCastDimens.RadiusCard))
+                            .selectable(
+                                selected = isSelected,
+                                onClick = { onTabSelected(tab) },
+                                role = Role.Tab
+                            )
+                            .semantics { contentDescription = "$label$badgeCd" }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 8.dp, y = (-6).dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSelected) colors.voltLime else Color.Transparent
+                                )
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = null,
+                                tint = if (isSelected) colors.onVoltLime else colors.mutedText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            if (badgeCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 10.dp, y = (-4).dp)
+                                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.laundryRed)
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (badgeCount > 9) "9+" else badgeCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onError,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) colors.voltLime else colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -403,79 +338,23 @@ private fun FloatingNavTabItem(
     }
 }
 
+@Preview(showBackground = true, widthDp = 360)
 @Composable
-private fun LaundryCountBadge(
-    count: Int,
-    modifier: Modifier = Modifier
-) {
-    val label = if (count > 9) "9+" else count.toString()
-    Box(
-        modifier = modifier
-            .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
-            .clip(CircleShape)
-            .background(LaundryRed)
-            .padding(horizontal = 5.dp, vertical = 1.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontFamily = PlusJakartaSans,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
-            color = PureWhite,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFFF5F7F9)
-@Composable
-private fun FitCastChromeBerandaPreview() {
-    FitCastTheme(darkTheme = false) {
+private fun FitCastChromePreview() {
+    FitCastTheme {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CanvasLight),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+            modifier = Modifier.background(MaterialTheme.colorScheme.background),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             FitCastTopBar(
-                cityName = "Bandung",
-                temperatureCelsius = 24,
+                cityName = null,
+                temperatureCelsius = null,
                 onLocationClick = {},
                 onNotificationClick = {},
                 onProfileClick = {}
             )
-            FitCastFloatingBottomNav(
+            FitCastBottomNavBar(
                 selectedTab = FitCastTab.HOME,
-                onTabSelected = {},
-                laundryCount = 2
-            )
-        }
-    }
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFF131816)
-@Composable
-private fun FitCastChromeLaundryActiveDarkPreview() {
-    FitCastTheme(darkTheme = true) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(ObsidianDark),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
-            FitCastTopBar(
-                cityName = "Bandung",
-                temperatureCelsius = 24,
-                onLocationClick = {},
-                onNotificationClick = {},
-                onProfileClick = {},
-                notificationBadgeColor = LaundryRed
-            )
-            FitCastFloatingBottomNav(
-                selectedTab = FitCastTab.LAUNDRY,
                 onTabSelected = {},
                 laundryCount = 2
             )

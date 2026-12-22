@@ -41,8 +41,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LocalLaundryService
@@ -52,6 +54,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,12 +63,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +82,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +92,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -92,13 +104,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fitcast.cuacagaya.R
 import com.fitcast.cuacagaya.data.local.entity.ColorTone
 import com.fitcast.cuacagaya.data.local.entity.OutfitStyle
 import com.fitcast.cuacagaya.data.local.entity.WardrobeCategory
 import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
 import com.fitcast.cuacagaya.data.local.entity.WarmthLevel
 import com.fitcast.cuacagaya.data.local.entity.WeatherCacheEntity
+import com.fitcast.cuacagaya.data.repository.CitySearchResult
 import com.fitcast.cuacagaya.domain.engine.RecommendedOutfit
+import com.fitcast.cuacagaya.ui.components.FitCastChip
+import com.fitcast.cuacagaya.ui.components.FitCastEmptyState
+import com.fitcast.cuacagaya.ui.components.FitCastErrorState
+import com.fitcast.cuacagaya.ui.components.FitCastLoadingState
+import com.fitcast.cuacagaya.ui.components.FitCastOfflineBanner
+import com.fitcast.cuacagaya.ui.components.FitCastPrimaryButton
 import com.fitcast.cuacagaya.ui.components.FitCastTopBar
 import com.fitcast.cuacagaya.ui.components.GarmentVisualImage
 import com.fitcast.cuacagaya.ui.theme.ElectricCobalt
@@ -110,6 +130,9 @@ import com.fitcast.cuacagaya.ui.theme.PureWhite
 import com.fitcast.cuacagaya.ui.theme.SoftDangerTint
 import com.fitcast.cuacagaya.ui.theme.SoftIceTint
 import com.fitcast.cuacagaya.ui.theme.VoltLime
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -117,11 +140,13 @@ fun HomeScreen(
     onAboutClick: () -> Unit,
     onNavigateToWardrobe: () -> Unit = {},
     onNavigateToStudio: () -> Unit = {},
-    onNavigateToLaundry: () -> Unit = {}
+    onNavigateToLaundry: () -> Unit = {},
+    onAddItemClick: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val haptic = LocalHapticFeedback.current
+    val undoLabel = stringResource(R.string.action_undo)
     var showCityDialog by remember { mutableStateOf(false) }
     var showNotificationDialog by remember { mutableStateOf(false) }
     var locationPermissionDenied by remember { mutableStateOf(false) }
@@ -139,8 +164,16 @@ fun HomeScreen(
     }
 
     LaunchedEffect(state.statusMessage) {
-        state.statusMessage?.let {
-            snackbarHostState.showSnackbar(it)
+        state.statusMessage?.let { msg ->
+            val canUndo = state.lastWearOutcome != null
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = if (canUndo) undoLabel else null,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed && canUndo) {
+                viewModel.undoLastWear()
+            }
             viewModel.clearMessage()
         }
     }
@@ -149,6 +182,11 @@ fun HomeScreen(
         state = state,
         snackbarHostState = snackbarHostState,
         onLocationClick = { showCityDialog = true },
+        onRetryWeather = {
+            val city = state.weather?.cityName
+            if (!city.isNullOrBlank()) viewModel.refreshWeatherByCity(city)
+            else showCityDialog = true
+        },
         onNotificationClick = { showNotificationDialog = true },
         onProfileClick = onAboutClick,
         onStyleSelected = { style ->
@@ -161,6 +199,7 @@ fun HomeScreen(
             if (slot != null) viewModel.selectStudioSlot(slot)
             onNavigateToStudio()
         },
+        onAddItemClick = onAddItemClick,
         onShuffleClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             viewModel.shuffleOutfit()
@@ -173,45 +212,62 @@ fun HomeScreen(
 
     if (showCityDialog) {
         CityPickerDialog(
-            currentCity = state.weather?.cityName ?: "Bandung",
+            currentCity = state.weather?.cityName.orEmpty(),
             showSettingsShortcut = locationPermissionDenied,
+            searchResults = state.citySearchResults,
+            isSearching = state.isSearchingCities,
+            searchError = state.citySearchError,
+            onSearchQueryChange = viewModel::searchCities,
+            onSearchedCitySelected = { city ->
+                viewModel.selectSearchedCity(city)
+                showCityDialog = false
+            },
             onUseGps = {
                 showCityDialog = false
                 locationLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
+                    arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION)
                 )
             },
             onCitySelected = { city ->
                 viewModel.refreshWeatherByCity(city)
                 showCityDialog = false
             },
-            onDismiss = { showCityDialog = false }
+            onDismiss = {
+                viewModel.clearCitySearch()
+                showCityDialog = false
+            }
         )
     }
 
     if (showNotificationDialog) {
+        val context = LocalContext.current
         NotificationBriefingDialog(
             weather = state.weather,
             laundryCount = state.laundryCount,
+            briefingEnabled = state.morningBriefingEnabled,
+            briefingHour = state.morningBriefingHour,
+            briefingMinute = state.morningBriefingMinute,
+            onUpdateBriefing = { enabled, hour, minute ->
+                viewModel.updateMorningBriefing(context, enabled, hour, minute)
+            },
             onDismiss = { showNotificationDialog = false }
         )
     }
 }
 
 @Composable
-private fun HomeScreenContent(
+internal fun HomeScreenContent(
     state: HomeUiState,
     snackbarHostState: SnackbarHostState,
     onLocationClick: () -> Unit,
+    onRetryWeather: () -> Unit,
     onNotificationClick: () -> Unit,
     onProfileClick: () -> Unit,
     onStyleSelected: (String?) -> Unit,
     onNavigateToWardrobe: () -> Unit,
     onNavigateToLaundry: () -> Unit,
     onNavigateToStudio: (String?) -> Unit,
+    onAddItemClick: () -> Unit,
     onShuffleClick: () -> Unit,
     onWearOutfitClick: () -> Unit
 ) {
@@ -224,13 +280,13 @@ private fun HomeScreenContent(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = 92.dp)
+                modifier = Modifier.padding(bottom = 16.dp)
             )
         },
         topBar = {
             FitCastTopBar(
-                cityName = weather?.cityName ?: "Bandung",
-                temperatureCelsius = weather?.temperature?.toInt() ?: 24,
+                cityName = weather?.cityName,
+                temperatureCelsius = weather?.temperature?.toInt(),
                 onLocationClick = onLocationClick,
                 onNotificationClick = onNotificationClick,
                 onProfileClick = onProfileClick,
@@ -245,7 +301,7 @@ private fun HomeScreenContent(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 108.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(2.dp))
@@ -254,6 +310,37 @@ private fun HomeScreenContent(
                 selectedStyle = state.selectedStyle,
                 onStyleSelected = onStyleSelected
             )
+
+            // Weather loading / error / offline banner states
+            if (state.isLoadingWeather && weather == null) {
+                FitCastLoadingState(
+                    message = stringResource(R.string.state_loading_weather),
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            } else if (state.weatherError != null && weather == null) {
+                FitCastErrorState(
+                    title = stringResource(R.string.state_weather_error_title),
+                    subtitle = stringResource(R.string.state_weather_error_subtitle),
+                    onRetry = onRetryWeather,
+                    secondaryLabel = stringResource(R.string.action_choose_city),
+                    onSecondaryClick = onLocationClick,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            } else if (state.weatherError != null && weather != null) {
+                FitCastOfflineBanner(
+                    onRetry = onRetryWeather,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            } else if (weather == null) {
+                FitCastEmptyState(
+                    icon = Icons.Outlined.Cloud,
+                    title = stringResource(R.string.state_weather_empty_title),
+                    subtitle = stringResource(R.string.state_weather_empty_subtitle),
+                    actionLabel = stringResource(R.string.action_choose_city),
+                    onActionClick = onLocationClick,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
 
             // Wardrobe statistics header & 3 Bento cards
             Column(
@@ -276,7 +363,7 @@ private fun HomeScreenContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Statistik Lemari",
+                            text = stringResource(R.string.home_stats_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
@@ -285,25 +372,23 @@ private fun HomeScreenContent(
 
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button, onClick = onNavigateToWardrobe)
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Lihat Semua",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
+                            text = stringResource(R.string.action_see_all),
+                            style = MaterialTheme.typography.labelLarge,
                             color = ElectricCobalt
                         )
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                             contentDescription = null,
                             tint = ElectricCobalt,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -317,77 +402,152 @@ private fun HomeScreenContent(
                 )
             }
 
-            // Edge state alert when every garment in the wardrobe is in laundry
-            if (state.totalCount > 0 && state.readyCount == 0) {
-                AllClothesDirtyBanner(
-                    laundryCount = state.laundryCount,
-                    onOpenLaundry = onNavigateToLaundry,
+            // Quick-start checklist until user adds at least 1 Top, 1 Bottom, and 1 Shoes
+            val hasTop = state.wardrobeItems.any { it.category == WardrobeCategory.TOP }
+            val hasBottom = state.wardrobeItems.any { it.category == WardrobeCategory.BOTTOM }
+            val hasShoes = state.wardrobeItems.any { it.category == WardrobeCategory.SHOES }
+            if (!hasTop || !hasBottom || !hasShoes) {
+                StarterChecklistCard(
+                    hasTop = hasTop,
+                    hasBottom = hasBottom,
+                    hasShoes = hasShoes,
+                    onAddItemClick = onAddItemClick,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
 
-            // Main Hero Card: Rekomendasi Hari Ini
-            DailyRecommendationCard(
-                weather = weather,
-                recommendation = rec,
-                selectedStyle = state.selectedStyle,
-                shuffleNonce = state.shuffleNonce,
-                onShuffleClick = onShuffleClick,
-                onEditMixClick = { onNavigateToStudio(null) },
-                onSlotClick = { slot -> onNavigateToStudio(slot) },
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
+            // Honest wardrobe state handling: Empty -> All Dirty -> Incomplete -> Complete Recommendation
+            when {
+                state.totalCount == 0 -> Unit
 
-            // Dark Weather Alert Banner
-            WeatherAlertDarkBanner(
-                weather = weather,
-                recommendation = rec,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
+                state.readyCount == 0 -> {
+                    AllClothesDirtyBanner(
+                        laundryCount = state.laundryCount,
+                        onOpenLaundry = onNavigateToLaundry,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
 
-            // Primary Full-Width Volt Lime CTA with anti double-tap guard
-            Button(
-                onClick = onWearOutfitClick,
-                enabled = !state.isWearingOutfit && rec != null,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = fitColors.voltLime,
-                    contentColor = fitColors.onVoltLime
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .heightIn(min = 54.dp)
-            ) {
-                if (state.isWearingOutfit) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = fitColors.onVoltLime
+                weather != null && rec != null && !rec.isComplete -> {
+                    FitCastEmptyState(
+                        icon = Icons.Outlined.Checkroom,
+                        title = stringResource(R.string.home_incomplete_wardrobe_title),
+                        subtitle = rec.weatherAdvice,
+                        actionLabel = stringResource(R.string.action_add_item),
+                        onActionClick = onAddItemClick,
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Mencatat Outfit...",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                }
+
+                weather != null && rec != null -> {
+                    DailyRecommendationCard(
+                        weather = weather,
+                        recommendation = rec,
+                        selectedStyle = state.selectedStyle,
+                        shuffleNonce = state.shuffleNonce,
+                        onShuffleClick = onShuffleClick,
+                        onEditMixClick = { onNavigateToStudio(null) },
+                        onSlotClick = { slot -> onNavigateToStudio(slot) },
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Pakai Outfit Ini Hari Ini",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+
+                    if (rec.bringUmbrella) {
+                        WeatherAlertDarkBanner(
+                            weather = weather,
+                            recommendation = rec,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+
+                    FitCastPrimaryButton(
+                        text = stringResource(R.string.action_wear_today),
+                        onClick = onWearOutfitClick,
+                        enabled = !state.isWearingOutfit,
+                        isLoading = state.isWearingOutfit,
+                        leadingIcon = Icons.Outlined.CheckCircle,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StarterChecklistCard(
+    hasTop: Boolean,
+    hasBottom: Boolean,
+    hasShoes: Boolean,
+    onAddItemClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = FitCastTheme.colors
+    val steps = listOf(
+        stringResource(R.string.checklist_step_top) to hasTop,
+        stringResource(R.string.checklist_step_bottom) to hasBottom,
+        stringResource(R.string.checklist_step_shoes) to hasShoes
+    )
+    val completed = steps.count { it.second }
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, colors.subtleBorder),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.checklist_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "$completed / 3",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.voltLime
+                )
+            }
+            Text(
+                text = stringResource(R.string.checklist_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.mutedText
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                steps.forEach { (label, done) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (done) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                            contentDescription = null,
+                            tint = if (done) colors.voltLime else colors.mutedText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (done) colors.mutedText else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            FitCastPrimaryButton(
+                text = stringResource(R.string.action_add_item),
+                onClick = onAddItemClick,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -400,55 +560,44 @@ private fun AllClothesDirtyBanner(
 ) {
     val fitColors = FitCastTheme.colors
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = fitColors.softDangerTint,
-        border = BorderStroke(1.dp, LaundryRed.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, fitColors.laundryRed.copy(alpha = 0.45f)),
         modifier = modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Outlined.LocalLaundryService,
-                contentDescription = null,
-                tint = LaundryRed,
-                modifier = Modifier.size(22.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Semua pakaian perlu dicuci ($laundryCount item)",
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = LaundryRed
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.LocalLaundryService,
+                    contentDescription = null,
+                    tint = fitColors.dangerText,
+                    modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    text = "Rekomendasi sementara menampilkan koleksi terakhir. Selesaikan cucian untuk reset.",
-                    fontFamily = PlusJakartaSans,
-                    fontSize = 11.sp,
+                    text = "${stringResource(R.string.home_all_dirty_title)} ($laundryCount)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
-            Surface(
-                shape = CircleShape,
-                color = LaundryRed,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onOpenLaundry)
-            ) {
-                Text(
-                    text = "Laundry",
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = PureWhite,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
+            Text(
+                text = stringResource(R.string.home_all_dirty_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = fitColors.mutedText
+            )
+            FitCastPrimaryButton(
+                text = stringResource(R.string.home_open_laundry),
+                onClick = onOpenLaundry,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -458,12 +607,12 @@ private fun StyleFilterRow(
     selectedStyle: String?,
     onStyleSelected: (String?) -> Unit
 ) {
-    val options: List<Pair<String?, String>> = remember {
+    val options: List<Pair<String?, Int>> = remember {
         listOf(
-            null to "Semua Gaya",
-            OutfitStyle.CASUAL to "Casual",
-            OutfitStyle.FORMAL to "Formal",
-            OutfitStyle.SPORT to "Sport"
+            null to R.string.style_all,
+            OutfitStyle.CASUAL to R.string.style_casual,
+            OutfitStyle.FORMAL to R.string.style_formal,
+            OutfitStyle.SPORT to R.string.style_sport
         )
     }
 
@@ -471,31 +620,12 @@ private fun StyleFilterRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(options, key = { it.first ?: "ALL" }, contentType = { "styleChip" }) { (styleKey, label) ->
-            val isSelected = selectedStyle == styleKey
-            Surface(
-                shape = CircleShape,
-                color = if (isSelected) ObsidianDark else MaterialTheme.colorScheme.surface,
-                contentColor = if (isSelected) PureWhite else MaterialTheme.colorScheme.onSurface,
-                border = if (isSelected) BorderStroke(1.dp, VoltLime.copy(alpha = 0.25f)) else BorderStroke(1.dp, FitCastTheme.colors.subtleBorder),
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 42.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Tab, onClick = { onStyleSelected(styleKey) })
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        maxLines = 1
-                    )
-                }
-            }
+        items(options, key = { it.first ?: "ALL" }, contentType = { "styleChip" }) { (styleKey, labelRes) ->
+            FitCastChip(
+                label = stringResource(labelRes),
+                selected = selectedStyle == styleKey,
+                onClick = { onStyleSelected(styleKey) }
+            )
         }
     }
 }
@@ -511,48 +641,48 @@ private fun BentoStatsRow(
     val fitColors = FitCastTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         BentoStatCard(
-            label = "TOTAL\nBAJU",
+            label = stringResource(R.string.home_stat_total),
             value = totalCount.toString(),
-            containerColor = ElectricCobalt,
-            labelColor = PureWhite.copy(alpha = 0.86f),
-            valueColor = PureWhite,
-            unitColor = PureWhite.copy(alpha = 0.80f),
+            containerColor = fitColors.softIceTint,
+            labelColor = fitColors.electricCobalt,
+            valueColor = MaterialTheme.colorScheme.onSurface,
+            unitColor = fitColors.mutedText,
             icon = Icons.Outlined.Checkroom,
-            iconTint = PureWhite,
-            iconBg = PureWhite.copy(alpha = 0.22f),
-            border = null,
+            iconTint = fitColors.electricCobalt,
+            iconBg = fitColors.electricCobalt.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, fitColors.electricCobalt.copy(alpha = 0.3f)),
             onClick = onWardrobeClick,
             modifier = Modifier.weight(1f)
         )
 
         BentoStatCard(
-            label = "SIAP\nPAKAI",
+            label = stringResource(R.string.home_stat_ready),
             value = readyCount.toString(),
             containerColor = fitColors.darkCardSurface,
-            labelColor = PureWhite.copy(alpha = 0.84f),
-            valueColor = VoltLime,
-            unitColor = Color(0xFF9EA8A3),
+            labelColor = fitColors.voltLime,
+            valueColor = fitColors.voltLime,
+            unitColor = fitColors.mutedText,
             icon = Icons.Outlined.CheckCircle,
-            iconTint = VoltLime,
-            iconBg = VoltLime.copy(alpha = 0.16f),
-            border = BorderStroke(1.dp, fitColors.subtleBorder.copy(alpha = 0.45f)),
+            iconTint = fitColors.voltLime,
+            iconBg = fitColors.voltLime.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, fitColors.subtleBorder),
             onClick = onWardrobeClick,
             modifier = Modifier.weight(1f)
         )
 
         BentoStatCard(
-            label = "LAUNDRY",
+            label = stringResource(R.string.home_stat_laundry),
             value = laundryCount.toString(),
             containerColor = MaterialTheme.colorScheme.surface,
-            labelColor = fitColors.mutedText,
+            labelColor = if (laundryCount > 0) fitColors.dangerText else fitColors.mutedText,
             valueColor = MaterialTheme.colorScheme.onSurface,
             unitColor = fitColors.mutedText,
             icon = Icons.Outlined.LocalLaundryService,
-            iconTint = LaundryRed,
-            iconBg = SoftDangerTint,
+            iconTint = fitColors.dangerText,
+            iconBg = fitColors.softDangerTint,
             border = BorderStroke(1.dp, fitColors.subtleBorder),
             showAlertDot = laundryCount > 0,
             onClick = onLaundryClick,
@@ -649,7 +779,7 @@ private fun BentoStatCard(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "pcs",
+                    text = stringResource(R.string.home_stat_pcs),
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.sp,
@@ -677,21 +807,21 @@ private fun DailyRecommendationCard(
     val isRainy = recommendation?.bringUmbrella == true || (weather?.rainProbability ?: 0) >= 50
     val styleBadgeLabel = (selectedStyle ?: OutfitStyle.CASUAL).uppercase()
     val weatherTagLabel = when {
-        isRainy -> "HUJAN RINGAN"
-        tempInt >= 30 -> "CERAH TERIK"
-        tempInt <= 21 -> "SEJUK"
-        else -> "BERAWAN"
+        isRainy -> stringResource(R.string.home_weather_tag_rain)
+        tempInt >= 30 -> stringResource(R.string.home_weather_tag_hot)
+        tempInt <= 21 -> stringResource(R.string.home_weather_tag_cool)
+        else -> stringResource(R.string.home_weather_tag_cloudy)
     }
     val weatherHeadline = when {
-        isRainy -> "Potensi Hujan"
-        tempInt >= 30 -> "Cerah Terik"
-        tempInt <= 21 -> "Udara Sejuk"
-        else -> "Berawan Nyaman"
+        isRainy -> stringResource(R.string.home_weather_headline_rain)
+        tempInt >= 30 -> stringResource(R.string.home_weather_headline_hot)
+        tempInt <= 21 -> stringResource(R.string.home_weather_headline_cool)
+        else -> stringResource(R.string.home_weather_headline_cloudy)
     }
     val footerTrait = when {
-        isRainy -> "Ringan & Tahan Gerimis"
-        tempInt >= 30 -> "Adem & Menyerap Keringat"
-        else -> "Seimbang & Nyaman"
+        isRainy -> stringResource(R.string.home_footer_trait_rain)
+        tempInt >= 30 -> stringResource(R.string.home_footer_trait_hot)
+        else -> stringResource(R.string.home_footer_trait_mild)
     }
 
     val animatedOutfit = remember(recommendation, shuffleNonce) {
@@ -711,16 +841,19 @@ private fun DailyRecommendationCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "REKOMENDASI CUACA",
+                    text = stringResource(R.string.home_rec_badge_label),
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                     letterSpacing = 0.7.sp,
-                    color = fitColors.mutedText
+                    color = fitColors.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Surface(
                     shape = CircleShape,
@@ -734,26 +867,30 @@ private fun DailyRecommendationCard(
                         letterSpacing = 0.5.sp,
                         color = VoltLime,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Rekomendasi Hari Ini",
+                    text = stringResource(R.string.home_rec_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Dirancang sesuai cuaca ${weather?.cityName ?: "Bandung"} & mobilitas harianmu",
+                    text = recommendation?.weatherAdvice.orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = fitColors.mutedText
                 )
             }
 
-            // Soft weather sub-card with Shuffle & Edit Mix
+            // Soft weather sub-card with last-updated timestamp, Shuffle & Edit Mix
+            val updatedTimeLabel = remember(weather?.lastUpdated) {
+                weather?.lastUpdated?.let(::formatWeatherUpdatedTime).orEmpty()
+            }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
@@ -776,7 +913,7 @@ private fun DailyRecommendationCard(
                         Icon(
                             imageVector = when {
                                 isRainy -> Icons.Outlined.WaterDrop
-                                tempInt >= 30 -> Icons.Outlined.WbSunny
+                                tempInt >= 27 -> Icons.Outlined.WbSunny
                                 else -> Icons.Outlined.Cloud
                             },
                             contentDescription = null,
@@ -787,24 +924,22 @@ private fun DailyRecommendationCard(
 
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = "${tempInt}°C • $weatherHeadline",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            lineHeight = 16.sp,
+                            style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = weather?.weatherDescription ?: "Berawan tebal siang ini",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
+                            text = if (updatedTimeLabel.isNotBlank()) {
+                                "${weather?.weatherDescription.orEmpty()} • ${stringResource(R.string.home_weather_updated, updatedTimeLabel)}"
+                            } else {
+                                weather?.weatherDescription.orEmpty()
+                            },
+                            style = MaterialTheme.typography.bodySmall,
                             color = fitColors.mutedText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -813,49 +948,54 @@ private fun DailyRecommendationCard(
 
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(ObsidianDark)
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = "Acak rekomendasi outfit",
+                                onClickLabel = stringResource(R.string.action_shuffle),
                                 onClick = onShuffleClick
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = "Acak outfit",
-                            tint = PureWhite,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianDark),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = stringResource(R.string.action_shuffle),
+                                tint = PureWhite,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
                     Surface(
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, fitColors.subtleBorder),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .clip(CircleShape)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable(role = Role.Button, onClick = onEditMixClick)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Tune,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Edit Mix",
-                                fontFamily = PlusJakartaSans,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
+                                text = stringResource(R.string.nav_studio),
+                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1
                             )
@@ -864,7 +1004,7 @@ private fun DailyRecommendationCard(
                 }
             }
 
-            // Animated 3 side-by-side garment cards on Shuffle
+            // Animated garment cards (Atasan + Bawahan + Sepatu + optional Outer) with labels below photo
             AnimatedContent(
                 targetState = animatedOutfit,
                 transitionSpec = {
@@ -873,22 +1013,32 @@ private fun DailyRecommendationCard(
                 },
                 label = "dailyOutfitShuffle"
             ) { (_, targetRec) ->
-                val slots = listOf(
-                    Triple(WardrobeCategory.OUTER, "Outer", targetRec?.outer ?: targetRec?.shoes),
-                    Triple(WardrobeCategory.TOP, "Atasan", targetRec?.top),
-                    Triple(WardrobeCategory.BOTTOM, "Bawahan", targetRec?.bottom)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    slots.forEach { (categoryKey, badgeLabel, item) ->
-                        DailyOutfitItemMiniCard(
-                            badgeLabel = badgeLabel,
-                            item = item,
-                            onClick = { onSlotClick(categoryKey) },
-                            modifier = Modifier.weight(1f)
-                        )
+                val slots = buildList {
+                    add(Triple(WardrobeCategory.TOP, stringResource(R.string.category_top), targetRec?.top))
+                    add(Triple(WardrobeCategory.BOTTOM, stringResource(R.string.category_bottom), targetRec?.bottom))
+                    add(Triple(WardrobeCategory.SHOES, stringResource(R.string.category_shoes), targetRec?.shoes))
+                    if (targetRec?.outer != null) {
+                        add(Triple(WardrobeCategory.OUTER, stringResource(R.string.category_outer), targetRec.outer))
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    slots.chunked(2).forEach { rowSlots ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowSlots.forEach { (categoryKey, badgeLabel, item) ->
+                                DailyOutfitItemMiniCard(
+                                    badgeLabel = badgeLabel,
+                                    item = item,
+                                    onClick = { onSlotClick(categoryKey) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowSlots.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -912,7 +1062,7 @@ private fun DailyRecommendationCard(
                             .background(fitColors.successGreen)
                     )
                     Text(
-                        text = "Sesuai ${tempInt}°C • $footerTrait",
+                        text = stringResource(R.string.home_footer_match, tempInt, footerTrait),
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.Medium,
                         fontSize = 11.sp,
@@ -928,7 +1078,7 @@ private fun DailyRecommendationCard(
                     border = BorderStroke(1.dp, fitColors.subtleBorder)
                 ) {
                     Text(
-                        text = "Pilihan Utama",
+                        text = stringResource(R.string.home_primary_pick),
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 11.sp,
@@ -949,16 +1099,21 @@ private fun DailyOutfitItemMiniCard(
     modifier: Modifier = Modifier
 ) {
     val fitColors = FitCastTheme.colors
-    val subtitleText = remember(item) {
+    val missingItemLabel = stringResource(R.string.home_item_missing)
+    val lightLabel = stringResource(R.string.warmth_light)
+    val heavyLabel = stringResource(R.string.warmth_heavy)
+    val mediumLabel = stringResource(R.string.warmth_medium)
+    val subtitleText = remember(item, missingItemLabel, lightLabel, heavyLabel, mediumLabel) {
         if (item == null) {
-            "Tambah item"
+            missingItemLabel
         } else {
-            val shortTrait = item.materialDetail
-                .substringAfter("•", "")
-                .trim()
-                .ifBlank { item.materialDetail.split(" ").take(2).joinToString(" ") }
+            val warmthText = when (item.warmthLevel) {
+                WarmthLevel.LIGHT -> lightLabel
+                WarmthLevel.HEAVY -> heavyLabel
+                else -> mediumLabel
+            }
             val colorText = item.colorName.ifBlank { item.style.lowercase().replaceFirstChar { it.uppercase() } }
-            if (shortTrait.isNotBlank()) "$colorText • $shortTrait" else colorText
+            "$colorText • $warmthText"
         }
     }
 
@@ -977,53 +1132,39 @@ private fun DailyOutfitItemMiniCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(94.dp)
+                    .height(104.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(fitColors.garmentBackdrop)
             ) {
                 GarmentVisualImage(
                     item = item,
+                    preferThumbnail = true,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(8.dp)
-                )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = ObsidianDark.copy(alpha = 0.82f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
                         .padding(6.dp)
-                ) {
-                    Text(
-                        text = badgeLabel,
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        color = PureWhite,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = item?.name ?: "Belum Ada",
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    lineHeight = 15.sp,
+                    text = badgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fitColors.voltLime,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = item?.name ?: stringResource(R.string.studio_slot_empty),
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitleText,
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = fitColors.mutedText,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1043,9 +1184,9 @@ private fun WeatherAlertDarkBanner(
     val tempInt = weather?.temperature?.toInt() ?: 24
 
     val title = when {
-        isRainy -> "Siapkan Payung!"
-        tempInt >= 30 -> "Cuaca Terik Hari Ini!"
-        else -> "Udara Nyaman untuk Layering"
+        isRainy -> stringResource(R.string.home_alert_rain_title)
+        tempInt >= 30 -> stringResource(R.string.home_alert_hot_title)
+        else -> stringResource(R.string.home_alert_mild_title)
     }
 
     val bodyText = buildAnnotatedString {
@@ -1115,41 +1256,53 @@ private fun WeatherAlertDarkBanner(
     }
 }
 
+internal fun formatWeatherUpdatedTime(timestampMillis: Long): String {
+    if (timestampMillis <= 0L) return ""
+    val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.forLanguageTag("id-ID"))
+    return fmt.format(Date(timestampMillis))
+}
+
 @Composable
 internal fun CityPickerDialog(
     currentCity: String,
     onUseGps: () -> Unit,
     onCitySelected: (String) -> Unit,
     onDismiss: () -> Unit,
-    showSettingsShortcut: Boolean = false
+    showSettingsShortcut: Boolean = false,
+    searchResults: List<CitySearchResult> = emptyList(),
+    isSearching: Boolean = false,
+    searchError: String? = null,
+    onSearchQueryChange: (String) -> Unit = {},
+    onSearchedCitySelected: (CitySearchResult) -> Unit = { onCitySelected(it.name) }
 ) {
     val context = LocalContext.current
-    val cities = remember { listOf("Bandung", "Bogor", "Jakarta", "Depok", "Surabaya", "Yogyakarta") }
+    val colors = FitCastTheme.colors
+    var query by rememberSaveable { mutableStateOf("") }
+    val popularCities = remember { listOf("Bandung", "Jakarta", "Surabaya", "Yogyakarta", "Semarang", "Medan") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = "Pilih Lokasi Cuaca",
-                fontFamily = PlusJakartaSans,
-                fontWeight = FontWeight.Bold
+                text = stringResource(R.string.city_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.city_dialog_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText
+                )
+                FitCastPrimaryButton(
+                    text = stringResource(R.string.action_use_location),
                     onClick = onUseGps,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VoltLime,
-                        contentColor = ObsidianDark
-                    ),
+                    leadingIcon = Icons.Outlined.MyLocation,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Gunakan GPS Otomatis", fontWeight = FontWeight.Bold)
-                }
+                )
                 if (showSettingsShortcut) {
                     OutlinedButton(
                         onClick = {
@@ -1159,39 +1312,134 @@ internal fun CityPickerDialog(
                             runCatching { context.startActivity(intent) }
                             onDismiss()
                         },
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Buka Pengaturan Izin Lokasi", fontSize = 12.sp)
+                        Text(stringResource(R.string.action_open_settings), style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                cities.forEach { city ->
-                    val isCurrent = city.equals(currentCity, ignoreCase = true)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isCurrent) FitCastTheme.colors.softIceTint else Color.Transparent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onCitySelected(city) }
-                    ) {
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = {
+                        query = it
+                        onSearchQueryChange(it)
+                    },
+                    placeholder = {
                         Text(
-                            text = if (isCurrent) "$city (Aktif)" else city,
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isCurrent) ElectricCobalt else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            text = stringResource(R.string.city_dialog_manual_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedText
                         )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                when {
+                    isSearching -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.voltLime
+                            )
+                            Text(
+                                text = stringResource(R.string.city_dialog_searching),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.mutedText
+                            )
+                        }
+                    }
+
+                    !searchError.isNullOrBlank() -> {
+                        Text(
+                            text = searchError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.dangerText
+                        )
+                    }
+
+                    query.trim().length >= 2 && searchResults.isEmpty() -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stringResource(R.string.city_dialog_no_results),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.mutedText
+                            )
+                            OutlinedButton(
+                                onClick = { onCitySelected(query.trim()) },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text(stringResource(R.string.city_search_fallback_btn, query.trim()))
+                            }
+                        }
+                    }
+
+                    searchResults.isNotEmpty() -> {
+                        searchResults.forEach { result ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.elevatedSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSearchedCitySelected(result) }
+                            ) {
+                                Text(
+                                    text = result.displayLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        popularCities.forEach { city ->
+                            val isCurrent = city.equals(currentCity, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isCurrent) colors.softIceTint else Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onCitySelected(city) }
+                            ) {
+                                Text(
+                                    text = if (isCurrent) stringResource(R.string.city_active_label, city) else city,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isCurrent) colors.electricCobalt else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Tutup")
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(stringResource(R.string.action_close), color = colors.mutedText)
             }
         }
     )
@@ -1201,70 +1449,190 @@ internal fun CityPickerDialog(
 internal fun NotificationBriefingDialog(
     weather: WeatherCacheEntity?,
     laundryCount: Int,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    briefingEnabled: Boolean = false,
+    briefingHour: Int = 6,
+    briefingMinute: Int = 0,
+    onUpdateBriefing: (Boolean, Int, Int) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
-    var permissionRequestedNow by remember { mutableStateOf(false) }
+    val colors = FitCastTheme.colors
+    var enabled by remember(briefingEnabled) { mutableStateOf(briefingEnabled) }
+    var hour by remember(briefingHour) { mutableStateOf(briefingHour) }
+    var minute by remember(briefingMinute) { mutableStateOf(briefingMinute) }
+    var permDeniedNote by remember { mutableStateOf(false) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) {
-        permissionRequestedNow = true
+    ) { granted ->
+        if (granted) {
+            permDeniedNote = false
+            enabled = true
+            onUpdateBriefing(true, hour, minute)
+        } else {
+            permDeniedNote = true
+            enabled = false
+            onUpdateBriefing(false, hour, minute)
+        }
+    }
+
+    fun onToggleBriefing(nextEnabled: Boolean) {
+        if (!nextEnabled) {
+            permDeniedNote = false
+            enabled = false
+            onUpdateBriefing(false, hour, minute)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                enabled = true
+                onUpdateBriefing(true, hour, minute)
+            } else {
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            enabled = true
+            onUpdateBriefing(true, hour, minute)
+        }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = "Ringkasan FitCast Pagi",
-                fontFamily = PlusJakartaSans,
-                fontWeight = FontWeight.Bold
+                text = stringResource(R.string.notif_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "${weather?.cityName ?: "Bandung"} ${weather?.temperature?.toInt() ?: 24}°C • Peluang hujan ${weather?.rainProbability ?: 60}%.",
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = if (laundryCount > 0) {
-                        "Ada $laundryCount pakaian di keranjang Laundry yang perlu segera dicuci."
+                    text = if (weather != null) {
+                        "${weather.cityName} ${weather.temperature.toInt()}°C • Peluang hujan ${weather.rainProbability}%."
                     } else {
-                        "Semua pakaian di lemari dalam kondisi bersih dan siap pakai."
+                        stringResource(R.string.notif_dialog_no_weather)
                     },
-                    fontFamily = PlusJakartaSans,
-                    fontSize = 13.sp
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissionRequestedNow) {
-                    val notifMissing = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.POST_NOTIFICATIONS
-                    ) != PackageManager.PERMISSION_GRANTED
-                    if (notifMissing) {
-                        Button(
-                            onClick = {
-                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VoltLime,
-                                contentColor = ObsidianDark
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Aktifkan Notifikasi Pagi 06:30", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                if (laundryCount > 0) {
+                    Text(
+                        text = stringResource(R.string.notif_laundry_waiting_info, laundryCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedText
+                    )
+                }
+
+                HorizontalDivider(color = colors.subtleBorder)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.notif_toggle_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.notif_toggle_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedText
+                        )
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = ::onToggleBriefing,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.onVoltLime,
+                            checkedTrackColor = colors.voltLime
+                        )
+                    )
+                }
+
+                if (enabled) {
+                    val timeLabel = "${hour.toString().padStart(2, '0')}.${minute.toString().padStart(2, '0')}"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.notif_time_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    hour = (hour + 23) % 24
+                                    onUpdateBriefing(true, hour, minute)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = stringResource(R.string.notif_hour_minus_cd),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    minute = if (minute == 0) 30 else 0
+                                    onUpdateBriefing(true, hour, minute)
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = timeLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.voltLime
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    hour = (hour + 1) % 24
+                                    onUpdateBriefing(true, hour, minute)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.notif_hour_plus_cd),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
+                }
+
+                if (permDeniedNote) {
+                    Text(
+                        text = stringResource(R.string.notif_permission_denied),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.dangerText
+                    )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Mengerti")
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(stringResource(R.string.action_close), color = colors.voltLime)
             }
         }
     )
@@ -1281,7 +1649,7 @@ private fun HomeScreenPreview() {
         style = OutfitStyle.SPORT,
         colorHex = "#0F766E",
         colorTone = ColorTone.COOL,
-        materialDetail = "Nilon Ripstop • Anti-Air",
+        suitableForRain = true,
         colorName = "Teal"
     )
     val sampleTop = WardrobeItemEntity(
@@ -1292,7 +1660,6 @@ private fun HomeScreenPreview() {
         style = OutfitStyle.CASUAL,
         colorHex = "#F8FAFC",
         colorTone = ColorTone.NEUTRAL,
-        materialDetail = "Katun Combed 24s • Breathable",
         colorName = "Putih"
     )
     val sampleBottom = WardrobeItemEntity(
@@ -1303,8 +1670,7 @@ private fun HomeScreenPreview() {
         style = OutfitStyle.CASUAL,
         colorHex = "#C2B280",
         colorTone = ColorTone.WARM,
-        materialDetail = "Katun Twill • Nyaman",
-        colorName = "Sand Beige"
+        colorName = "Beige"
     )
     val previewState = HomeUiState(
         weather = WeatherCacheEntity(
@@ -1331,17 +1697,19 @@ private fun HomeScreenPreview() {
         laundryCount = 2
     )
 
-    FitCastTheme(darkTheme = false) {
+    FitCastTheme {
         HomeScreenContent(
             state = previewState,
             snackbarHostState = remember { SnackbarHostState() },
             onLocationClick = {},
+            onRetryWeather = {},
             onNotificationClick = {},
             onProfileClick = {},
             onStyleSelected = {},
             onNavigateToWardrobe = {},
             onNavigateToLaundry = {},
             onNavigateToStudio = {},
+            onAddItemClick = {},
             onShuffleClick = {},
             onWearOutfitClick = {}
         )

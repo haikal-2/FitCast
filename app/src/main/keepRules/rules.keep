@@ -1,12 +1,24 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# FitCast (CuacaGaya) R8 Keep Rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve line numbers and anonymized source file names for Crashlytics stack traces
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Gson & Retrofit generic signatures and annotations
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+
+# Keep OpenWeatherMap DTOs serialized/deserialized by Gson
+-keep class com.fitcast.cuacagaya.data.remote.dto.** { *; }
+
+# Keep Room entities & generated database classes
+-keep class com.fitcast.cuacagaya.data.local.entity.** { *; }
+
+# Keep Google Sign-In / Credential Manager token classes
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# Strip verbose/debug/info logs from release builds
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

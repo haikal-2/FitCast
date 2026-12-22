@@ -5,6 +5,7 @@ import com.fitcast.cuacagaya.data.local.entity.WardrobeCategory
 import com.fitcast.cuacagaya.data.local.entity.WardrobeItemEntity
 import com.fitcast.cuacagaya.data.local.entity.WarmthLevel
 import com.fitcast.cuacagaya.data.local.entity.WeatherCacheEntity
+import kotlin.random.Random
 
 data class RecommendedOutfit(
     val top: WardrobeItemEntity?,
@@ -13,8 +14,12 @@ data class RecommendedOutfit(
     val shoes: WardrobeItemEntity?,
     val weatherAdvice: String,
     val bringUmbrella: Boolean,
-    val harmonyLabel: String
-)
+    val harmonyLabel: String,
+    val missingCategories: List<String> = emptyList()
+) {
+    val isComplete: Boolean
+        get() = missingCategories.isEmpty() && top != null && bottom != null && shoes != null
+}
 
 class OutfitRecommendationEngine {
 
@@ -22,29 +27,30 @@ class OutfitRecommendationEngine {
         weather: WeatherCacheEntity,
         allItems: List<WardrobeItemEntity>,
         lockedItems: Map<String, WardrobeItemEntity> = emptyMap(),
-        preferredStyle: String? = null
+        preferredStyle: String? = null,
+        lastWornAtByItemId: Map<Long, Long> = emptyMap(),
+        random: Random = Random.Default
     ): RecommendedOutfit {
-        val activeItems = allItems.filter { !it.isDraft }
-        val cleanItems = activeItems.filter { it.isClean }
-        val pool = if (cleanItems.isNotEmpty()) cleanItems else activeItems
+        val cleanItems = allItems.filter { it.isClean }
 
         val isRainy = weather.rainProbability >= 50 ||
             weather.weatherMain.contains("Rain", true) ||
             weather.weatherMain.contains("Drizzle", true) ||
             weather.weatherMain.contains("Thunderstorm", true)
-        val isHot = weather.temperature >= 30.0
-        val isCold = weather.temperature <= 22.0
-        val isWindy = weather.windSpeed >= 4.0
+        val isHot = weather.temperature >= 27.0
+        val isCold = weather.temperature < 20.0
 
         val targetWarmth = when {
             isHot -> WarmthLevel.LIGHT
-            isCold || isRainy -> WarmthLevel.HEAVY
+            isCold -> WarmthLevel.HEAVY
             else -> WarmthLevel.MEDIUM
         }
 
+        val oldestWornRank = buildRecencyBonusMap(cleanItems, lastWornAtByItemId)
+
         fun pickCategory(cat: String, anchorColorTone: String? = null): WardrobeItemEntity? {
-            lockedItems[cat]?.let { return it }
-            val candidates = pool.filter { it.category == cat }
+            lockedItems[cat]?.takeIf { it.isClean }?.let { return it }
+            val candidates = cleanItems.filter { it.category == cat }
             if (candidates.isEmpty()) return null
 
             val scored = candidates.map { item ->
@@ -52,16 +58,20 @@ class OutfitRecommendationEngine {
                 if (item.warmthLevel == targetWarmth) score += 30
                 else if (item.warmthLevel == WarmthLevel.MEDIUM) score += 15
 
-                if (preferredStyle != null && item.style == preferredStyle) score += 25
+                if (preferredStyle != null && item.style.equals(preferredStyle, ignoreCase = true)) {
+                    score += 25
+                }
 
-                if (matchesSuitableWeather(item.suitableWeathers, isRainy, isHot, isCold, isWindy)) {
-                    score += 15
+                if (isRainy && item.suitableForRain) {
+                    score += 25
                 }
 
                 if (anchorColorTone != null) {
                     score += colorHarmonyScore(anchorColorTone, item.colorTone)
                 }
-                score += (0..12).random()
+
+                score += oldestWornRank[item.id] ?: 0
+                score += random.nextInt(0, 7)
                 item to score
             }
             return scored.maxByOrNull { it.second }?.first
@@ -69,25 +79,50 @@ class OutfitRecommendationEngine {
 
         val top = pickCategory(WardrobeCategory.TOP)
         val bottom = pickCategory(WardrobeCategory.BOTTOM, anchorColorTone = top?.colorTone)
-        val outer = if (isCold || isRainy || lockedItems.containsKey(WardrobeCategory.OUTER)) {
-            pickCategory(WardrobeCategory.OUTER, anchorColorTone = top?.colorTone)
-        } else null
         val shoes = pickCategory(WardrobeCategory.SHOES, anchorColorTone = bottom?.colorTone)
 
+        val shouldIncludeOuter = when {
+            lockedItems[WardrobeCategory.OUTER]?.isClean == true -> true
+            isHot && !isRainy -> false
+            isCold || isRainy -> true
+            else -> cleanItems.any { it.category == WardrobeCategory.OUTER && it.warmthLevel != WarmthLevel.HEAVY }
+        }
+        val outer = if (shouldIncludeOuter) {
+            pickCategory(WardrobeCategory.OUTER, anchorColorTone = top?.colorTone)
+        } else {
+            null
+        }
+
+        val missing = buildList {
+            if (top == null) add(WardrobeCategory.TOP)
+            if (bottom == null) add(WardrobeCategory.BOTTOM)
+            if (shoes == null) add(WardrobeCategory.SHOES)
+        }
+
+        val tempInt = weather.temperature.toInt()
         val advice = when {
-            isRainy -> "Potensi hujan ${weather.rainProbability}%. Pakai jaket tahan angin & siapkan payung atau jas hujan!"
-            isHot -> "Cuaca terik (${weather.temperature.toInt()}°C). Utamakan bahan adem menyerap keringat."
-            isCold -> "Udara sejuk (${weather.temperature.toInt()}°C). Cocok pakai layering jaket atau hoodie."
-            else -> "Cuaca nyaman (${weather.temperature.toInt()}°C). Kombinasi kasual seimbang sangat pas hari ini."
+            missing.isNotEmpty() -> {
+                val names = missing.joinToString(", ") { categoryDisplayName(it) }
+                "Tambahkan $names bersih di lemari untuk melihat rekomendasi lengkap."
+            }
+            isRainy -> {
+                val outerHint = if (outer != null) "Pakai ${outer.name} & siapkan payung." else "Siapkan outer tahan hujan atau payung."
+                "Peluang hujan ${weather.rainProbability}% (${tempInt}°C). $outerHint"
+            }
+            isHot -> "Cuaca hangat (${tempInt}°C). Pilih bahan ringan tanpa outer agar tetap nyaman."
+            isCold -> "Udara sejuk (${tempInt}°C). Gunakan pakaian tebal dan lapisan outer."
+            else -> "Cuaca nyaman (${tempInt}°C). Padanan bahan sedang cocok untuk aktivitas hari ini."
         }
 
         val harmony = if (top != null && bottom != null) {
             when (colorHarmonyScore(top.colorTone, bottom.colorTone)) {
-                30 -> "Harmoni Netral (Aman & Rapi)"
+                30 -> "Harmoni Netral"
                 25 -> "Harmoni Kontras Seimbang"
                 else -> "Harmoni Senada"
             }
-        } else "Lengkapi Lemari"
+        } else {
+            ""
+        }
 
         return RecommendedOutfit(
             top = top,
@@ -96,26 +131,26 @@ class OutfitRecommendationEngine {
             shoes = shoes,
             weatherAdvice = advice,
             bringUmbrella = isRainy,
-            harmonyLabel = harmony
+            harmonyLabel = harmony,
+            missingCategories = missing
         )
     }
 
-    private fun matchesSuitableWeather(
-        suitableWeathers: String,
-        isRainy: Boolean,
-        isHot: Boolean,
-        isCold: Boolean,
-        isWindy: Boolean
-    ): Boolean {
-        if (suitableWeathers.isBlank()) return false
-        return when {
-            isRainy && suitableWeathers.contains("Hujan", ignoreCase = true) -> true
-            isHot && suitableWeathers.contains("Panas", ignoreCase = true) -> true
-            isCold && (suitableWeathers.contains("Dingin", ignoreCase = true) || suitableWeathers.contains("Berangin", ignoreCase = true)) -> true
-            isWindy && suitableWeathers.contains("Berangin", ignoreCase = true) -> true
-            !isRainy && !isHot && suitableWeathers.contains("Berawan", ignoreCase = true) -> true
-            else -> false
-        }
+    private fun buildRecencyBonusMap(
+        items: List<WardrobeItemEntity>,
+        lastWornAtByItemId: Map<Long, Long>
+    ): Map<Long, Int> {
+        if (items.isEmpty()) return emptyMap()
+        val sortedOldestFirst = items.sortedBy { lastWornAtByItemId[it.id] ?: 0L }
+        val maxIndex = (sortedOldestFirst.size - 1).coerceAtLeast(1)
+        return sortedOldestFirst.mapIndexed { idx, item ->
+            val bonus = if (lastWornAtByItemId[item.id] == null) {
+                20
+            } else {
+                20 - (idx * 16 / maxIndex)
+            }
+            item.id to bonus
+        }.toMap()
     }
 
     private fun colorHarmonyScore(toneA: String, toneB: String): Int {
@@ -124,5 +159,13 @@ class OutfitRecommendationEngine {
             toneA != toneB -> 25
             else -> 15
         }
+    }
+
+    private fun categoryDisplayName(category: String): String = when (category) {
+        WardrobeCategory.TOP -> "Atasan"
+        WardrobeCategory.BOTTOM -> "Bawahan"
+        WardrobeCategory.OUTER -> "Outer"
+        WardrobeCategory.SHOES -> "Sepatu"
+        else -> "Aksesoris"
     }
 }

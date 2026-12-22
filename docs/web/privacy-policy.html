@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kebijakan Privasi — FitCast (CuacaGaya)</title>
+  <style>
+    :root {
+      --bg: #141817;
+      --surface: #1E2322;
+      --primary: #BDFF5E;
+      --text: #F5F7F6;
+      --muted: #A8B3AF;
+      --info: #8AB4FF;
+      --border: #2E3634;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+    header {
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .badge {
+      display: inline-block;
+      background: var(--primary);
+      color: var(--bg);
+      font-weight: 700;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 { font-size: 28px; margin: 0 0 8px; }
+    h2 { font-size: 20px; margin: 28px 0 10px; color: var(--primary); }
+    p, li { color: var(--text); font-size: 15px; }
+    .muted { color: var(--muted); font-size: 14px; }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    a { color: var(--info); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="badge">FITCAST v1.0</span>
+      <h1>Kebijakan Privasi FitCast (CuacaGaya)</h1>
+      <p class="muted">Terakhir diperbarui: 22 Desember 2026 • Package: <code>app.project.kelompokgaul</code></p>
+    </header>
+
+    <section>
+      <h2>1. Ringkasan Komitmen Privasi</h2>
+      <p>FitCast dirancang dengan prinsip privasi lokal. <strong>Foto pakaian dan daftar lemari digital kamu disimpan 100% di penyimpanan internal perangkat</strong> dan tidak pernah diunggah ke server kami maupun pihak ketiga.</p>
+    </section>
+
+    <section>
+      <h2>2. Data yang Dikumpulkan &amp; Tujuannya</h2>
+      <ul>
+        <li><strong>Data Akun (Opsional — Firebase Authentication):</strong> Jika kamu memilih <em>Masuk dengan Google</em>, FitCast menerima ID pengguna (UID), nama tampilan, dan alamat email untuk memisahkan data lemari per akun. Kamu juga dapat memakai aplikasi tanpa akun (Mode Tamu).</li>
+        <li><strong>Lokasi Perkiraan / Nama Kota (OpenWeatherMap API):</strong> Hanya bila kamu mengizinkan akses lokasi perkiraan (<code>ACCESS_COARSE_LOCATION</code>) atau mengetik pencarian kota, koordinat perkiraan atau nama kota dikirim melalui HTTPS ke OpenWeatherMap API semata-mata untuk mengambil informasi cuaca harian. Lokasi tidak disimpan di server kami.</li>
+        <li><strong>Foto Pakaian (Penyimpanan Lokal + ML Kit On-Device):</strong> Foto yang kamu ambil melalui kamera atau Android Photo Picker diproses secara lokal di perangkat menggunakan ML Kit Subject Segmentation untuk memotong latar belakang dan Android Palette API untuk membaca warna pakaian. Foto tidak pernah dikirim ke internet.</li>
+        <li><strong>Diagnostik &amp; Laporan Crash (Firebase Crashlytics):</strong> Pada versi rilis, informasi teknis crash (jejak error dan model perangkat) dikirim ke Firebase Crashlytics untuk membantu kami memperbaiki bug. Tidak ada foto pakaian atau data pribadi di dalam log crash.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>3. Izin Perangkat</h2>
+      <ul>
+        <li><strong>Internet:</strong> Mengambil data cuaca dari OpenWeatherMap, autentikasi Google (opsional), dan mengunduh model ML Kit.</li>
+        <li><strong>Lokasi Perkiraan (Opsional):</strong> Menentukan kota cuaca secara otomatis saat diminta pengguna.</li>
+        <li><strong>Kamera (Opsional):</strong> Memotret pakaian secara langsung saat menambah item.</li>
+        <li><strong>Notifikasi (Opsional):</strong> Mengirim ringkasan outfit harian hanya jika pengguna mengaktifkannya.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>4. Penghapusan Akun &amp; Data</h2>
+      <p>Kamu dapat menghapus seluruh data lokal atau menghapus akun Google FitCast kapan saja melalui menu <strong>Profil → Hapus Akun</strong> atau <strong>Profil → Hapus Semua Data Lokal</strong> di dalam aplikasi.</p>
+      <p>Jika kamu tidak lagi memasang aplikasi dan ingin meminta penghapusan akun, kunjungi halaman <a href="./delete-account.html">Permintaan Penghapusan Akun FitCast</a>.</p>
+    </section>
+
+    <section>
+      <h2>5. Kontak</h2>
+      <p>Pertanyaan terkait privasi dapat dikirimkan ke tim pengembang FitCast melalui email: <a href="mailto:support@fitcast.app">support@fitcast.app</a> (ganti dengan email kontak resmi pengembang sebelum publikasi).</p>
+    </section>
+  </main>
+</body>
+</html>

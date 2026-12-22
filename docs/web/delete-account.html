@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Permintaan Penghapusan Akun — FitCast</title>
+  <style>
+    :root {
+      --bg: #141817;
+      --surface: #1E2322;
+      --primary: #BDFF5E;
+      --text: #F5F7F6;
+      --muted: #A8B3AF;
+      --info: #8AB4FF;
+      --border: #2E3634;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    h1 { font-size: 28px; margin: 0 0 8px; }
+    h2 { font-size: 18px; margin: 0 0 10px; color: var(--primary); }
+    p, li { font-size: 15px; }
+    .muted { color: var(--muted); font-size: 14px; }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+    input, textarea {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 15px;
+      margin-bottom: 14px;
+    }
+    button {
+      background: var(--primary);
+      color: var(--bg);
+      border: none;
+      border-radius: 14px;
+      padding: 14px 20px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      width: 100%;
+    }
+    a { color: var(--info); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Penghapusan Akun FitCast (CuacaGaya)</h1>
+    <p class="muted">Aplikasi Android: FitCast (<code>app.project.kelompokgaul</code>)</p>
+
+    <div class="card">
+      <h2>Cara 1: Hapus Langsung di Aplikasi (Instan)</h2>
+      <ol>
+        <li>Buka aplikasi <strong>FitCast</strong> dan pastikan kamu sedang masuk ke akun Google terkait.</li>
+        <li>Ketuk ikon <strong>Profil</strong> di pojok kanan atas.</li>
+        <li>Pilih <strong>Hapus Akun</strong> lalu konfirmasi (jika diminta, lakukan verifikasi ulang akun Google).</li>
+        <li>Akun Firebase Authentication dan seluruh data lokal pada perangkat akan dihapus segera.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2>Cara 2: Ajukan Penghapusan Akun Tanpa Memasang Aplikasi</h2>
+      <p>Jika aplikasi sudah dihapus dari perangkatmu, isi alamat email akun Google yang pernah digunakan untuk masuk ke FitCast agar kami dapat menghapus akun autentikasi Firebase kamu dalam maksimal 7 hari kerja.</p>
+      <form onsubmit="submitDeletion(event)">
+        <label for="email">Email Akun Google FitCast</label>
+        <input id="email" type="email" required placeholder="nama@gmail.com" />
+        <label for="note">Catatan Tambahan (opsional)</label>
+        <textarea id="note" rows="3" placeholder="Alasan atau informasi tambahan"></textarea>
+        <button type="submit">Kirim Permintaan Penghapusan Akun</button>
+      </form>
+      <p id="status" class="muted" style="margin-top:12px;"></p>
+    </div>
+
+    <div class="card">
+      <h2>Data yang Dihapus vs Dipertahankan</h2>
+      <ul>
+        <li><strong>Dihapus permanen:</strong> Akun Firebase Authentication (UID, nama, email) dan, jika dihapus dari aplikasi, seluruh koleksi pakaian, foto lokal, padanan favorit, dan riwayat pakai.</li>
+        <li><strong>Foto lokal:</strong> Karena foto pakaian hanya tersimpan di perangkatmu dan tidak pernah diunggah ke server, mencopot aplikasi otomatis menghapus seluruh foto tersebut.</li>
+        <li><strong>Log crash anonim:</strong> Laporan crash teknis tanpa identitas pribadi di Firebase Crashlytics mengikuti retensi standar layanan (maksimal 90 hari).</li>
+      </ul>
+      <p class="muted">Lihat juga <a href="./privacy-policy.html">Kebijakan Privasi FitCast</a>.</p>
+    </div>
+  </main>
+
+  <script>
+    function submitDeletion(event) {
+      event.preventDefault();
+      var email = document.getElementById("email").value.trim();
+      var note = document.getElementById("note").value.trim();
+      var subject = encodeURIComponent("Permintaan Penghapusan Akun FitCast - " + email);
+      var body = encodeURIComponent(
+        "Halo Tim FitCast,\n\nSaya mengajukan penghapusan permanen akun Firebase FitCast untuk:\n" +
+        "Email: " + email + "\n" +
+        "Package: app.project.kelompokgaul\n" +
+        (note ? "Catatan: " + note + "\n" : "") +
+        "\nTerima kasih."
+      );
+      window.location.href = "mailto:support@fitcast.app?subject=" + subject + "&body=" + body;
+      document.getElementById("status").textContent =
+        "Aplikasi email telah dibuka untuk mengirim permintaan penghapusan akun bagi " + email + ".";
+    }
+  </script>
+</body>
+</html>

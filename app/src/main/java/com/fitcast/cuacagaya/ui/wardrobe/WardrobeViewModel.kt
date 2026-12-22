@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -40,6 +41,7 @@ data class AddItemScanUiState(
     val cutoutPreviewPath: String? = null,
     val existingImagePath: String? = null,
     val cutoutSucceeded: Boolean = false,
+    val multipleGarmentsDetected: Boolean = false,
     val useOriginalPhoto: Boolean = false,
     val resolutionLabel: String = "",
     val errorMessage: String? = null
@@ -69,7 +71,7 @@ class WardrobeViewModel(
 ) : ViewModel() {
 
     val activeOwnerId: StateFlow<String> = userPreferences.activeOwnerId
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OwnerIds.GUEST)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, OwnerIds.GUEST)
 
     val allItems: StateFlow<List<WardrobeItemEntity>> = userPreferences.activeOwnerId
         .flatMapLatest { ownerId -> repository.observeAllItems(ownerId) }
@@ -187,6 +189,7 @@ class WardrobeViewModel(
                 cutoutPreviewPath = analyzed.cutoutPreviewPath,
                 existingImagePath = null,
                 cutoutSucceeded = analyzed.cutoutSucceeded,
+                multipleGarmentsDetected = analyzed.multipleGarmentsDetected,
                 useOriginalPhoto = useOriginal,
                 resolutionLabel = resLabel,
                 errorMessage = analyzed.cutoutFailureReason
@@ -247,7 +250,7 @@ class WardrobeViewModel(
         onSaved: (WardrobeItemEntity) -> Unit
     ) {
         val state = _scanState.value
-        if (_isProcessingImage.value || !state.hasAnyPhoto || name.isBlank() || category.isBlank()) return
+        if (_isProcessingImage.value || !state.hasAnyPhoto || state.multipleGarmentsDetected || name.isBlank() || category.isBlank()) return
 
         viewModelScope.launch {
             _isProcessingImage.value = true
@@ -309,8 +312,9 @@ class WardrobeViewModel(
                     repository.updateItem(updated)
                     updated
                 } else {
+                    val resolvedOwnerId = userPreferences.activeOwnerId.first()
                     val newItem = WardrobeItemEntity(
-                        ownerId = activeOwnerId.value,
+                        ownerId = resolvedOwnerId,
                         name = name.trim(),
                         category = category,
                         warmthLevel = warmthLevel,

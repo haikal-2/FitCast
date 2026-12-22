@@ -49,11 +49,18 @@ data class PreviewAnalysisResult(
     val originalPreviewPath: String,
     val cutoutPreviewPath: String?,
     val cutoutSucceeded: Boolean,
+    val multipleGarmentsDetected: Boolean = false,
     val cutoutFailureReason: String? = null,
     val swatchesFromCutout: List<DetectedColorSwatch>,
     val swatchesFromOriginal: List<DetectedColorSwatch>,
     val widthPx: Int,
     val heightPx: Int
+)
+
+private data class SegmentationOutcome(
+    val foregroundBitmap: Bitmap?,
+    val significantSubjectCount: Int,
+    val primarySubjectBitmap: Bitmap?
 )
 
 data class SavedGarmentMedia(
@@ -93,12 +100,18 @@ class ImageProcessor(private val context: Context) {
 
         var cutoutPath: String? = null
         var cutoutSucceeded = false
+        var multipleGarmentsDetected = false
         var failureReason: String? = null
         var swatchesFromCutout: List<DetectedColorSwatch> = emptyList()
 
         if (attemptCutout) {
             val options = SubjectSegmenterOptions.Builder()
                 .enableForegroundBitmap()
+                .enableMultipleSubjects(
+                    SubjectSegmenterOptions.SubjectResultOptions.Builder()
+                        .enableSubjectBitmap()
+                        .build()
+                )
                 .build()
             val segmenter = SubjectSegmentation.getClient(options)
             try {
@@ -110,25 +123,41 @@ class ImageProcessor(private val context: Context) {
                 // Always attempt ML Kit segmentation even if ModuleInstallClient was inconclusive,
                 // because Play Services may already have the module cached or resolve it on demand.
                 onProgress(CutoutProgress(CutoutStage.SEGMENTING))
-                val foreground = withTimeoutOrNull(25_000L) {
-                    segmentForeground(segmenter, originalBitmap)
+                val segResult = withTimeoutOrNull(25_000L) {
+                    segmentGarment(segmenter, originalBitmap)
                 }
 
-                if (foreground != null && hasSubstantialOpaqueSubject(foreground)) {
-                    val cutoutFile = File(previewDir, "cutout_$stamp.png")
-                    FileOutputStream(cutoutFile).use { out ->
-                        foreground.compress(Bitmap.CompressFormat.PNG, 92, out)
-                    }
-                    swatchesFromCutout = extractSwatchesFromOpaquePixels(foreground)
-                    cutoutPath = cutoutFile.absolutePath
-                    cutoutSucceeded = true
-                    if (foreground !== originalBitmap) foreground.recycle()
-                } else {
+                val foreground = segResult?.foregroundBitmap
+                val disconnectedCount = if (foreground != null) countLargeOpaqueComponents(foreground) else 0
+                val subjectCount = segResult?.significantSubjectCount ?: 0
+
+                if (subjectCount >= 2 || disconnectedCount >= 2) {
+                    multipleGarmentsDetected = true
+                    failureReason = "Gagal menyimpan: terdeteksi lebih dari 1 pakaian atau pakaian tertumpuk dalam satu foto (mis. jaket & kaos). Foto 1 pakaian saja secara terpisah agar hasil Auto-Cut rapi."
                     if (foreground != null && foreground !== originalBitmap) foreground.recycle()
-                    failureReason = if (!moduleReady) {
-                        "Modul AI Auto-Cut belum siap. Foto asli tetap bisa langsung kamu simpan, atau ketuk Ulangi Potong saat online."
+                    segResult?.primarySubjectBitmap?.let { if (it !== foreground && it !== originalBitmap) it.recycle() }
+                } else {
+                    val chosenCutout = segResult?.primarySubjectBitmap ?: foreground
+                    if (chosenCutout != null && hasSubstantialOpaqueSubject(chosenCutout)) {
+                        val trimmed = trimTransparentBorders(chosenCutout)
+                        val cutoutFile = File(previewDir, "cutout_$stamp.png")
+                        FileOutputStream(cutoutFile).use { out ->
+                            trimmed.compress(Bitmap.CompressFormat.PNG, 92, out)
+                        }
+                        swatchesFromCutout = extractSwatchesFromOpaquePixels(trimmed)
+                        cutoutPath = cutoutFile.absolutePath
+                        cutoutSucceeded = true
+                        if (trimmed !== chosenCutout) trimmed.recycle()
+                        if (foreground != null && foreground !== originalBitmap) foreground.recycle()
+                        segResult?.primarySubjectBitmap?.let { if (it !== foreground && it !== originalBitmap) it.recycle() }
                     } else {
-                        "Subjek pakaian kurang kontras dengan latar. Foto asli siap disimpan, atau coba Ulangi Potong."
+                        if (foreground != null && foreground !== originalBitmap) foreground.recycle()
+                        segResult?.primarySubjectBitmap?.let { if (it !== foreground && it !== originalBitmap) it.recycle() }
+                        failureReason = if (!moduleReady) {
+                            "Modul AI Auto-Cut belum siap. Foto asli tetap bisa langsung kamu simpan, atau ketuk Ulangi Potong saat online."
+                        } else {
+                            "Subjek pakaian kurang kontras dengan latar. Foto asli siap disimpan, atau coba Ulangi Potong."
+                        }
                     }
                 }
             } catch (_: Throwable) {
@@ -144,6 +173,7 @@ class ImageProcessor(private val context: Context) {
             originalPreviewPath = originalPreviewFile.absolutePath,
             cutoutPreviewPath = cutoutPath,
             cutoutSucceeded = cutoutSucceeded,
+            multipleGarmentsDetected = multipleGarmentsDetected,
             cutoutFailureReason = failureReason,
             swatchesFromCutout = swatchesFromCutout,
             swatchesFromOriginal = swatchesFromOriginal,
@@ -288,14 +318,32 @@ class ImageProcessor(private val context: Context) {
         } ?: false
     }
 
-    private suspend fun segmentForeground(
+    private suspend fun segmentGarment(
         segmenter: SubjectSegmenter,
         bitmap: Bitmap
-    ): Bitmap? = suspendCancellableCoroutine { cont ->
+    ): SegmentationOutcome? = suspendCancellableCoroutine { cont ->
         val inputImage = InputImage.fromBitmap(bitmap, 0)
+        val totalArea = (bitmap.width.toLong() * bitmap.height.toLong()).coerceAtLeast(1L)
         segmenter.process(inputImage)
             .addOnSuccessListener { result ->
-                if (cont.isActive) cont.resume(result.foregroundBitmap)
+                val significantSubjects = result.subjects.filter { subject ->
+                    val subjectArea = subject.width.toLong() * subject.height.toLong()
+                    subjectArea >= (totalArea * 0.04).toLong()
+                }
+                val primaryBitmap = if (significantSubjects.size == 1) {
+                    significantSubjects.first().bitmap
+                } else {
+                    null
+                }
+                if (cont.isActive) {
+                    cont.resume(
+                        SegmentationOutcome(
+                            foregroundBitmap = result.foregroundBitmap,
+                            significantSubjectCount = significantSubjects.size,
+                            primarySubjectBitmap = primaryBitmap
+                        )
+                    )
+                }
             }
             .addOnFailureListener {
                 if (cont.isActive) cont.resume(null)
@@ -303,6 +351,101 @@ class ImageProcessor(private val context: Context) {
             .addOnCanceledListener {
                 if (cont.isActive) cont.resume(null)
             }
+    }
+
+    /**
+     * Counts disconnected opaque garment regions (>= 4% of frame each) on a 64x64 mask
+     * to detect stacked or multiple garments in a single photo.
+     */
+    private fun countLargeOpaqueComponents(bitmap: Bitmap): Int {
+        val sample = createThumbnailBitmap(bitmap, maxSize = 64)
+        val w = sample.width
+        val h = sample.height
+        val pixels = IntArray(w * h)
+        sample.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (sample !== bitmap) sample.recycle()
+
+        val visited = BooleanArray(w * h)
+        val queue = IntArray(w * h)
+        val minComponentPixels = ((w * h) * 0.045f).toInt().coerceAtLeast(18)
+        var largeComponents = 0
+
+        for (i in pixels.indices) {
+            if (visited[i]) continue
+            val alpha = (pixels[i] ushr 24) and 0xFF
+            if (alpha < MIN_OPAQUE_ALPHA) continue
+
+            var head = 0
+            var tail = 0
+            queue[tail++] = i
+            visited[i] = true
+            var count = 0
+
+            while (head < tail) {
+                val curr = queue[head++]
+                count++
+                val cx = curr % w
+                val cy = curr / w
+                val neighbors = intArrayOf(
+                    if (cx > 0) curr - 1 else -1,
+                    if (cx + 1 < w) curr + 1 else -1,
+                    if (cy > 0) curr - w else -1,
+                    if (cy + 1 < h) curr + w else -1
+                )
+                for (n in neighbors) {
+                    if (n >= 0 && !visited[n] && (((pixels[n] ushr 24) and 0xFF) >= MIN_OPAQUE_ALPHA)) {
+                        visited[n] = true
+                        queue[tail++] = n
+                    }
+                }
+            }
+            if (count >= minComponentPixels) {
+                largeComponents++
+            }
+        }
+        return largeComponents
+    }
+
+    /**
+     * Crops excess transparent margins around the segmented garment so it fills cards cleanly.
+     */
+    private fun trimTransparentBorders(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+
+        for (y in 0 until h) {
+            val rowOffset = y * w
+            for (x in 0 until w) {
+                val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
+                if (alpha >= MIN_OPAQUE_ALPHA) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+
+        if (maxX <= minX || maxY <= minY) return source
+        val pad = (minOf(w, h) * 0.04f).toInt().coerceAtLeast(8)
+        val left = (minX - pad).coerceAtLeast(0)
+        val top = (minY - pad).coerceAtLeast(0)
+        val right = (maxX + pad).coerceAtMost(w - 1)
+        val bottom = (maxY + pad).coerceAtMost(h - 1)
+        val cropW = (right - left + 1).coerceAtLeast(1)
+        val cropH = (bottom - top + 1).coerceAtLeast(1)
+        if (cropW >= w - 4 && cropH >= h - 4) return source
+
+        return runCatching {
+            Bitmap.createBitmap(source, left, top, cropW, cropH)
+        }.getOrDefault(source)
     }
 
     private fun hasSubstantialOpaqueSubject(bitmap: Bitmap): Boolean {

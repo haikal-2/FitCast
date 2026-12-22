@@ -355,6 +355,7 @@ internal fun AddItemScreenContent(
 
     val isEditMode = editingItem != null
     val canSave = scanState.hasAnyPhoto &&
+        !scanState.multipleGarmentsDetected &&
         name.isNotBlank() &&
         category.isNotBlank() &&
         !isProcessing &&
@@ -424,9 +425,13 @@ internal fun AddItemScreenContent(
                     HorizontalDivider(color = colors.subtleBorder)
                     if (!canSave && !isProcessing && scanState.phase != MlScanPhase.SCANNING) {
                         Text(
-                            text = stringResource(R.string.add_item_validation_hint),
+                            text = if (scanState.multipleGarmentsDetected) {
+                                scanState.errorMessage ?: "Gagal menyimpan: terdeteksi lebih dari 1 pakaian / tertumpuk. Foto 1 pakaian saja."
+                            } else {
+                                stringResource(R.string.add_item_validation_hint)
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.mutedText,
+                            color = if (scanState.multipleGarmentsDetected) colors.dangerText else colors.mutedText,
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)
                         )
                     }

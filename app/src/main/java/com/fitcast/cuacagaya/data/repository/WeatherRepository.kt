@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationManager
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.fitcast.cuacagaya.BuildConfig
 import com.fitcast.cuacagaya.data.local.dao.WeatherDao
 import com.fitcast.cuacagaya.data.local.entity.WeatherCacheEntity
@@ -121,8 +123,13 @@ class WeatherRepository(
             return Result.failure(IllegalStateException("Konfigurasi kunci API cuaca belum tersedia"))
         }
 
-        val location = withTimeoutOrNull(8_000L) { getCurrentLocation() }
-            ?: return Result.failure(IllegalStateException("Lokasi tidak tersedia atau izin ditolak"))
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm != null && !LocationManagerCompat.isLocationEnabled(lm)) {
+            return Result.failure(IllegalStateException("GPS / Lokasi perangkat sedang nonaktif. Aktifkan lokasi atau pilih kota manual."))
+        }
+
+        val location = resolveBestLocation()
+            ?: return Result.failure(IllegalStateException("Lokasi belum terdeteksi. Pastikan GPS aktif atau pilih kota lewat pencarian."))
 
         return refreshWeatherByCoords(
             lat = location.latitude,
@@ -131,26 +138,52 @@ class WeatherRepository(
         )
     }
 
-    private suspend fun getCurrentLocation(): Location? {
+    private suspend fun resolveBestLocation(): Location? {
         val coarseGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
         if (!coarseGranted) return null
 
-        return suspendCancellableCoroutine { cont ->
-            val tokenSource = CancellationTokenSource()
-            cont.invokeOnCancellation { tokenSource.cancel() }
-            try {
-                val client = LocationServices.getFusedLocationProviderClient(context)
-                client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, tokenSource.token)
-                    .addOnSuccessListener { location -> if (cont.isActive) cont.resume(location) }
-                    .addOnFailureListener { if (cont.isActive) cont.resume(null) }
-                    .addOnCanceledListener { if (cont.isActive) cont.resume(null) }
-            } catch (_: SecurityException) {
-                if (cont.isActive) cont.resume(null)
+        // 1. Fresh fix via FusedLocationProviderClient
+        val fresh = withTimeoutOrNull(12_000L) {
+            suspendCancellableCoroutine { cont ->
+                val tokenSource = CancellationTokenSource()
+                cont.invokeOnCancellation { tokenSource.cancel() }
+                try {
+                    val client = LocationServices.getFusedLocationProviderClient(context)
+                    client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, tokenSource.token)
+                        .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                        .addOnCanceledListener { if (cont.isActive) cont.resume(null) }
+                } catch (_: SecurityException) {
+                    if (cont.isActive) cont.resume(null)
+                }
             }
         }
+        if (fresh != null) return fresh
+
+        // 2. Fallback to Fused lastLocation (instant when Play Services already has a recent fix)
+        val lastFused = withTimeoutOrNull(3_000L) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    LocationServices.getFusedLocationProviderClient(context).lastLocation
+                        .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                        .addOnCanceledListener { if (cont.isActive) cont.resume(null) }
+                } catch (_: SecurityException) {
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+        if (lastFused != null) return lastFused
+
+        // 3. Fallback to system LocationManager last known network/passive location
+        return runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@runCatching null
+            lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+        }.getOrNull()
     }
 
     private fun mapDtoToEntity(dto: WeatherResponseDto, fallbackCity: String): WeatherCacheEntity {

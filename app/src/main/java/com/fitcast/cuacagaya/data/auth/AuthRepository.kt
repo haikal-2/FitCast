@@ -17,7 +17,11 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
@@ -141,36 +145,66 @@ class FirebaseAuthRepository(
             return Result.failure(IllegalArgumentException("Kata sandi minimal 6 karakter."))
         }
 
-        val existing = userAccountDao.getByEmail(cleanEmail)
-        if (existing != null) {
-            return Result.failure(IllegalStateException("Email ini sudah terdaftar. Silakan masuk di tab Masuk."))
+        val auth = firebaseAuthOrNull()
+            ?: return Result.failure(IllegalStateException("Layanan Firebase Auth belum siap."))
+
+        // Register directly in Firebase Auth cloud database so the account persists across Clear Data / reinstall.
+        val cloudResult = suspendCancellableCoroutine<Result<AuthUserInfo>> { cont ->
+            auth.createUserWithEmailAndPassword(cleanEmail, password)
+                .addOnSuccessListener { result ->
+                    val user = result.user
+                    if (user != null) {
+                        val profile = UserProfileChangeRequest.Builder()
+                            .setDisplayName(cleanName)
+                            .build()
+                        user.updateProfile(profile).addOnCompleteListener {
+                            if (cont.isActive) {
+                                cont.resume(
+                                    Result.success(
+                                        AuthUserInfo(
+                                            uid = user.uid,
+                                            displayName = cleanName,
+                                            email = cleanEmail,
+                                            provider = "fitcast"
+                                        )
+                                    )
+                                )
+                            }
+                        }
+                    } else if (cont.isActive) {
+                        cont.resume(Result.failure(IllegalStateException("Gagal membuat akun FitCast.")))
+                    }
+                }
+                .addOnFailureListener { err ->
+                    val friendly = when (err) {
+                        is FirebaseAuthUserCollisionException -> "Email ini sudah terdaftar. Silakan masuk di tab Masuk."
+                        is FirebaseAuthException -> when (err.errorCode) {
+                            "ERROR_OPERATION_NOT_ALLOWED" -> "Aktifkan metode login 'Email/Password' di Firebase Console agar akun tersimpan permanen."
+                            "ERROR_WEAK_PASSWORD" -> "Kata sandi terlalu lemah (minimal 6 karakter)."
+                            "ERROR_INVALID_EMAIL" -> "Format email tidak valid."
+                            else -> mapAuthError(err)
+                        }
+                        else -> mapAuthError(err)
+                    }
+                    if (cont.isActive) cont.resume(Result.failure(Exception(friendly)))
+                }
         }
 
-        val salt = generateSalt()
-        val hash = hashPassword(password, salt)
-
-        // Try Firebase Auth Email/Password if enabled; gracefully fall back to FitCast Room database.
-        val firebaseUid = tryFirebaseEmailRegister(cleanName, cleanEmail, password)
-        val uid = firebaseUid ?: "fitcast_${UUID.randomUUID()}"
-
-        val entity = UserAccountEntity(
-            uid = uid,
-            displayName = cleanName,
-            email = cleanEmail,
-            passwordSalt = salt,
-            passwordHash = hash,
-            provider = "fitcast"
-        )
-        userAccountDao.upsert(entity)
-
-        return Result.success(
-            AuthUserInfo(
-                uid = entity.uid,
-                displayName = entity.displayName,
-                email = entity.email,
-                provider = entity.provider
+        cloudResult.onSuccess { user ->
+            val salt = generateSalt()
+            val hash = hashPassword(password, salt)
+            userAccountDao.upsert(
+                UserAccountEntity(
+                    uid = user.uid,
+                    displayName = user.displayName,
+                    email = cleanEmail,
+                    passwordSalt = salt,
+                    passwordHash = hash,
+                    provider = "fitcast"
+                )
             )
-        )
+        }
+        return cloudResult
     }
 
     override suspend fun signInWithEmail(email: String, password: String): Result<AuthUserInfo> {
@@ -182,44 +216,69 @@ class FirebaseAuthRepository(
             return Result.failure(IllegalArgumentException("Masukkan kata sandimu."))
         }
 
-        val localAccount = userAccountDao.getByEmail(cleanEmail)
-        if (localAccount != null) {
-            if (localAccount.provider == "google" && localAccount.passwordHash.isBlank()) {
-                return Result.failure(IllegalStateException("Email ini terdaftar lewat Google. Gunakan tombol Masuk dengan Google."))
+        val auth = firebaseAuthOrNull()
+        if (auth != null) {
+            val cloudResult = suspendCancellableCoroutine<Result<AuthUserInfo>> { cont ->
+                auth.signInWithEmailAndPassword(cleanEmail, password)
+                    .addOnSuccessListener { result ->
+                        val user = result.user?.toAuthUserInfo(provider = "fitcast")
+                        if (cont.isActive) {
+                            if (user != null) cont.resume(Result.success(user))
+                            else cont.resume(Result.failure(IllegalStateException("Gagal memuat profil akun.")))
+                        }
+                    }
+                    .addOnFailureListener { err ->
+                        val friendly = when (err) {
+                            is FirebaseAuthInvalidUserException -> "Akun belum terdaftar. Silakan daftar terlebih dahulu."
+                            is FirebaseAuthInvalidCredentialsException -> "Email atau kata sandi tidak sesuai."
+                            is FirebaseAuthException -> when (err.errorCode) {
+                                "ERROR_OPERATION_NOT_ALLOWED" -> "Aktifkan metode login 'Email/Password' di Firebase Console terlebih dahulu."
+                                else -> mapAuthError(err)
+                            }
+                            else -> mapAuthError(err)
+                        }
+                        if (cont.isActive) cont.resume(Result.failure(Exception(friendly)))
+                    }
             }
-            val expectedHash = hashPassword(password, localAccount.passwordSalt)
-            if (expectedHash != localAccount.passwordHash) {
-                return Result.failure(IllegalArgumentException("Email atau kata sandi tidak sesuai."))
-            }
-            // Keep Firebase session aligned if Email/Password is enabled
-            tryFirebaseEmailSignIn(cleanEmail, password)
-            return Result.success(
-                AuthUserInfo(
-                    uid = localAccount.uid,
-                    displayName = localAccount.displayName,
-                    email = localAccount.email,
-                    provider = localAccount.provider
+
+            if (cloudResult.isSuccess) {
+                val user = cloudResult.getOrThrow()
+                val salt = generateSalt()
+                val hash = hashPassword(password, salt)
+                userAccountDao.upsert(
+                    UserAccountEntity(
+                        uid = user.uid,
+                        displayName = user.displayName,
+                        email = cleanEmail,
+                        passwordSalt = salt,
+                        passwordHash = hash,
+                        provider = "fitcast"
+                    )
                 )
-            )
+                return cloudResult
+            }
+
+            // Offline fallback: if user already signed in previously on this device and phone has no internet.
+            val errMsg = cloudResult.exceptionOrNull()?.message.orEmpty()
+            if (errMsg.contains("jaringan", ignoreCase = true)) {
+                val localAccount = userAccountDao.getByEmail(cleanEmail)
+                if (localAccount != null && localAccount.passwordHash.isNotBlank()) {
+                    if (hashPassword(password, localAccount.passwordSalt) == localAccount.passwordHash) {
+                        return Result.success(
+                            AuthUserInfo(
+                                uid = localAccount.uid,
+                                displayName = localAccount.displayName,
+                                email = localAccount.email,
+                                provider = localAccount.provider
+                            )
+                        )
+                    }
+                }
+            }
+            return cloudResult
         }
 
-        // Fallback: check Firebase Auth in case user registered on another device
-        val firebaseUser = tryFirebaseEmailSignIn(cleanEmail, password)
-            ?: return Result.failure(IllegalArgumentException("Akun belum terdaftar. Silakan daftar terlebih dahulu."))
-
-        val salt = generateSalt()
-        val hash = hashPassword(password, salt)
-        userAccountDao.upsert(
-            UserAccountEntity(
-                uid = firebaseUser.uid,
-                displayName = firebaseUser.displayName,
-                email = cleanEmail,
-                passwordSalt = salt,
-                passwordHash = hash,
-                provider = "fitcast"
-            )
-        )
-        return Result.success(firebaseUser)
+        return Result.failure(IllegalStateException("Layanan Firebase Auth belum siap."))
     }
 
     override suspend fun signOut(context: Context): Result<Unit> {

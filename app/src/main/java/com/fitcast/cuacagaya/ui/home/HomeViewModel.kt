@@ -282,11 +282,12 @@ class HomeViewModel(
             userPreferences.setLastCityName(entity.cityName)
         }
         _uiState.update { state ->
+            val errDetail = result.exceptionOrNull()?.message
             state.copy(
                 isLoadingWeather = false,
-                weatherError = if (result.isFailure) "Gagal memperbarui lokasi cuaca" else null,
+                weatherError = if (result.isFailure) errDetail ?: "Gagal memperbarui lokasi cuaca" else null,
                 statusMessage = if (result.isFailure) {
-                    if (state.weather != null) "Offline: menampilkan data cuaca terakhir"
+                    errDetail ?: if (state.weather != null) "Offline: menampilkan data cuaca terakhir"
                     else "Gagal memuat cuaca. Pilih kota lewat pencarian."
                 } else {
                     "Lokasi & cuaca diperbarui"

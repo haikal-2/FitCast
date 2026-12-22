@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.FitCast" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#141817</item>
+        <item name="android:windowBackground">#131816</item>
     </style>
 
-    <style name="Theme.FitCast.Splash" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#141817</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    <style name="Theme.FitCast.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#131816</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_fitcast_splash</item>
+        <item name="windowSplashScreenAnimationDuration">650</item>
         <item name="postSplashScreenTheme">@style/Theme.FitCast</item>
     </style>
 </resources>

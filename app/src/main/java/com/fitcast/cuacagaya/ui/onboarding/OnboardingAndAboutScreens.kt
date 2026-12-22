@@ -1,8 +1,8 @@
 package com.fitcast.cuacagaya.ui.onboarding
 
 import android.content.Intent
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -11,11 +11,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,17 +92,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -133,129 +133,105 @@ import com.fitcast.cuacagaya.ui.theme.VoltLime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val SplashNavyTop = Color(0xFF0B1622)
-private val SplashNavyBottom = Color(0xFF0D1114)
-private val SplashCobaltRim = Color(0xFF1D4ED8)
+private val SeamlessSplashBg = Color(0xFF131816)
 private val IntroDarkBg = Color(0xFF121415)
 
 /**
- * Editorial 3-screen Splash & Intro matching the user's reference designs:
- * 1. Auto-advancing midnight navy launch splash (1.8s or tap)
- * 2. Slide "Peringatan Cuaca" (lockscreen + glowing frosted notification card)
- * 3. Slide "Lemari Digital Pintar" (floating collage cards + central focus card)
+ * Seamless Compose Splash Screen that continues directly from Android 12+ Theme.FitCast.Starting
+ * without any black gap or double-splash:
+ * 1. Starts with the exact centered twin-swirl Volt Lime logo on Obsidian #131816
+ * 2. Pulses a Volt Lime ambient glow, settles rotation, and glides smoothly upward
+ * 3. Reveals "FitCast" + "CUACAGAYA" and a slim animated Volt Lime progress bar
+ * 4. Auto-exits cleanly into Onboarding (new users) or Beranda (returning users)
  */
 @Composable
-fun OnboardingScreen(onFinish: () -> Unit) {
-    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
-
-    AnimatedContent(
-        targetState = showLaunchSplash,
-        transitionSpec = { fadeIn(tween(380)) togetherWith fadeOut(tween(260)) },
-        label = "splashToIntro"
-    ) { isSplash ->
-        if (isSplash) {
-            EditorialLaunchSplash(onFinished = { showLaunchSplash = false })
-        } else {
-            EditorialIntroPager(onFinish = onFinish)
-        }
-    }
-}
-
-@Composable
-private fun EditorialLaunchSplash(onFinished: () -> Unit) {
-    val infinite = rememberInfiniteTransition(label = "splashBar")
-    val barProgress by infinite.animateFloat(
-        initialValue = 0.22f,
-        targetValue = 0.78f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "splashProgress"
-    )
+fun FitCastSeamlessSplash(onFinished: () -> Unit) {
+    val logoRotation = remember { Animatable(-8f) }
+    val logoScale = remember { Animatable(1.0f) }
+    val logoOffsetY = remember { Animatable(0f) }
+    val glowAlpha = remember { Animatable(0.12f) }
+    val textReveal = remember { Animatable(0f) }
+    val barProgress = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        delay(1800L)
+        // Phase 1: Continue system AVD momentum with subtle settle & Volt Lime glow
+        launch {
+            logoRotation.animateTo(0f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+        }
+        launch {
+            logoScale.animateTo(1.05f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+            logoScale.animateTo(0.92f, animationSpec = tween(360, easing = FastOutSlowInEasing))
+        }
+        launch {
+            glowAlpha.animateTo(0.36f, animationSpec = tween(480, easing = FastOutSlowInEasing))
+        }
+        launch {
+            barProgress.animateTo(1f, animationSpec = tween(1050, easing = FastOutSlowInEasing))
+        }
+
+        delay(260L)
+        // Phase 2: Glide logo smoothly upward & reveal FitCast + CUACAGAYA wordmark
+        launch {
+            logoOffsetY.animateTo(-56f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+        }
+        launch {
+            textReveal.animateTo(1f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+        }
+
+        delay(860L)
         onFinished()
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(SplashNavyTop, Color(0xFF0C1824), SplashNavyBottom)
-                )
-            )
+            .background(SeamlessSplashBg)
             .clickable(onClick = onFinished)
     ) {
-        // Minimalist jacket/hoodie silhouette with soft cobalt rim
+        // Ambient radial Volt Lime glow centered behind the twin-swirl logo
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val hoodTopY = h * 0.52f
-            val shoulderY = h * 0.62f
-
-            val silhouette = Path().apply {
-                moveTo(0f, h)
-                lineTo(0f, h * 0.70f)
-                quadraticTo(w * 0.14f, h * 0.64f, w * 0.33f, shoulderY)
-                quadraticTo(w * 0.41f, hoodTopY, w * 0.50f, hoodTopY)
-                quadraticTo(w * 0.59f, hoodTopY, w * 0.67f, shoulderY)
-                quadraticTo(w * 0.86f, h * 0.64f, w, h * 0.70f)
-                lineTo(w, h)
-                close()
-            }
-            drawPath(
-                path = silhouette,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF101923), Color(0xFF0A0D10)),
-                    startY = hoodTopY,
-                    endY = h
-                )
-            )
-
-            val rimPath = Path().apply {
-                moveTo(w * 0.03f, h * 0.695f)
-                quadraticTo(w * 0.15f, h * 0.642f, w * 0.33f, shoulderY)
-                quadraticTo(w * 0.41f, hoodTopY, w * 0.50f, hoodTopY)
-                quadraticTo(w * 0.59f, hoodTopY, w * 0.67f, shoulderY)
-                quadraticTo(w * 0.85f, h * 0.642f, w * 0.97f, h * 0.695f)
-            }
-            drawPath(
-                path = rimPath,
-                brush = Brush.horizontalGradient(
+            val center = Offset(size.width / 2f, size.height / 2f + logoOffsetY.value.dp.toPx())
+            drawCircle(
+                brush = Brush.radialGradient(
                     colors = listOf(
-                        SplashCobaltRim.copy(alpha = 0.85f),
-                        ElectricCobalt.copy(alpha = 0.65f),
-                        SplashCobaltRim.copy(alpha = 0.35f)
-                    )
+                        VoltLime.copy(alpha = glowAlpha.value),
+                        Color(0xFF2D6A4F).copy(alpha = glowAlpha.value * 0.45f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = 175.dp.toPx()
                 ),
-                style = Stroke(width = 3.2f, cap = StrokeCap.Round)
-            )
-
-            // Subtle inner collar crease + center zipper line
-            drawLine(
-                color = Color.White.copy(alpha = 0.06f),
-                start = Offset(w * 0.5f, h * 0.74f),
-                end = Offset(w * 0.5f, h),
-                strokeWidth = 2f
+                center = center,
+                radius = 175.dp.toPx()
             )
         }
 
-        // Center Wordmark
+        // Twin-Swirl Vector Logo matching Android 12+ AVD splash exact geometry (288dp canvas)
+        Image(
+            painter = painterResource(id = R.drawable.ic_fitcast_splash_vector),
+            contentDescription = stringResource(R.string.app_name),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(y = logoOffsetY.value.dp)
+                .size(240.dp)
+                .scale(logoScale.value)
+                .rotate(logoRotation.value)
+        )
+
+        // Revealed Wordmark below logo
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
-                .offset(y = (-42).dp),
+                .offset(y = (68f + (1f - textReveal.value) * 18f).dp)
+                .alpha(textReveal.value),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = stringResource(R.string.app_name),
                 fontFamily = PlusJakartaSans,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 44.sp,
+                fontSize = 38.sp,
                 letterSpacing = (-1).sp,
                 color = PureWhite
             )
@@ -263,32 +239,41 @@ private fun EditorialLaunchSplash(onFinished: () -> Unit) {
                 text = "CUACAGAYA",
                 fontFamily = PlusJakartaSans,
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 letterSpacing = 5.sp,
                 color = VoltLime
             )
         }
 
-        // Bottom slim animated progress pill
+        // Bottom slim animated Volt Lime progress bar
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 28.dp)
-                .width(124.dp)
+                .padding(bottom = 32.dp)
+                .width(132.dp)
                 .height(4.dp)
                 .clip(CircleShape)
-                .background(PureWhite.copy(alpha = 0.18f))
+                .background(PureWhite.copy(alpha = 0.14f))
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(barProgress)
+                    .fillMaxWidth(barProgress.value.coerceIn(0.05f, 1f))
                     .fillMaxHeight()
                     .clip(CircleShape)
-                    .background(PureWhite.copy(alpha = 0.9f))
+                    .background(VoltLime)
             )
         }
     }
+}
+
+/**
+ * 2-slide Editorial Intro ("Peringatan Cuaca" & "Lemari Digital Pintar") shown right after
+ * FitCastSeamlessSplash for first-time users (no duplicate launch splash).
+ */
+@Composable
+fun OnboardingScreen(onFinish: () -> Unit) {
+    EditorialIntroPager(onFinish = onFinish)
 }
 
 @Composable
@@ -920,16 +905,15 @@ fun AuthScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = SeamlessSplashBg,
                     border = BorderStroke(1.dp, colors.subtleBorder),
                     modifier = Modifier.size(72.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Checkroom,
-                            contentDescription = null,
-                            tint = colors.voltLime,
-                            modifier = Modifier.size(36.dp)
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_fitcast_splash_vector),
+                            contentDescription = stringResource(R.string.app_name),
+                            modifier = Modifier.size(64.dp)
                         )
                     }
                 }
@@ -1819,7 +1803,7 @@ private fun LegalSectionCard(title: String, body: String) {
 @Composable
 private fun SplashPreview() {
     FitCastTheme {
-        EditorialLaunchSplash(onFinished = {})
+        FitCastSeamlessSplash(onFinished = {})
     }
 }
 

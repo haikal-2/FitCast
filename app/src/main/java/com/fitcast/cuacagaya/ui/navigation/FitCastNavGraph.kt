@@ -18,6 +18,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,6 +46,7 @@ import com.fitcast.cuacagaya.ui.components.LocalCoachmarkRegistry
 import com.fitcast.cuacagaya.ui.home.HomeScreen
 import com.fitcast.cuacagaya.ui.home.HomeViewModel
 import com.fitcast.cuacagaya.ui.onboarding.AuthScreen
+import com.fitcast.cuacagaya.ui.onboarding.FitCastSeamlessSplash
 import com.fitcast.cuacagaya.ui.onboarding.LegalDocumentScreen
 import com.fitcast.cuacagaya.ui.onboarding.OnboardingScreen
 import com.fitcast.cuacagaya.ui.onboarding.ProfileScreen
@@ -66,11 +68,16 @@ fun FitCastAppRoot(
     val prefs by userPreferences.preferences.collectAsStateWithLifecycle(initialValue = null)
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    var splashAnimDone by rememberSaveable { mutableStateOf(false) }
 
-    val loadedPrefs: UserPreferences = prefs ?: return
-    if (!authState.isSessionReady) return
+    // Step 0: Seamless Splash continuing directly from Android 12+ AVD (zero black gap, never on backstack)
+    val loadedPrefs = prefs
+    if (!splashAnimDone || loadedPrefs == null || !authState.isSessionReady) {
+        FitCastSeamlessSplash(onFinished = { splashAnimDone = true })
+        return
+    }
 
-    // Step 1: Editorial Splash & Intro (3-screen launch experience)
+    // Step 1: 2-slide Editorial Intro for first-time users
     if (!loadedPrefs.onboardingCompleted) {
         OnboardingScreen(
             onFinish = {

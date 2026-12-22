@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+
+    <!-- Android 12+ Splash Screen safe circle is centered at (144, 144) with diameter 160dp (r = 80dp) -->
+    <group
+        android:name="swirl_group"
+        android:pivotX="144"
+        android:pivotY="144">
+
+        <!-- Upper-left comet luminous curved tail -->
+        <path android:pathData="M91,110 C82,144 96,178 134,185 C124,167 125,147 137,132 L114,98 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="109"
+                    android:startY="112"
+                    android:endX="122"
+                    android:endY="184"
+                    android:type="linear">
+                    <item android:color="#FFBCFF5E" android:offset="0.0" />
+                    <item android:color="#CC55B86E" android:offset="0.52" />
+                    <item android:color="#1A131816" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Upper-left Volt Lime circular head -->
+        <path android:pathData="M114,88 A25,25 0 1,1 113.9,88 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="96"
+                    android:startY="92"
+                    android:endX="132"
+                    android:endY="134"
+                    android:type="linear">
+                    <item android:color="#FFD1FF66" android:offset="0.0" />
+                    <item android:color="#FFBCFF5E" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Lower-right comet luminous curved tail (180-deg symmetrical twin swirl) -->
+        <path android:pathData="M197,178 C206,144 192,110 154,103 C164,121 163,141 151,156 L174,190 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="179"
+                    android:startY="176"
+                    android:endX="166"
+                    android:endY="104"
+                    android:type="linear">
+                    <item android:color="#FFBCFF5E" android:offset="0.0" />
+                    <item android:color="#CC55B86E" android:offset="0.52" />
+                    <item android:color="#1A131816" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Lower-right Volt Lime circular head -->
+        <path android:pathData="M174,150 A25,25 0 1,1 173.9,150 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="192"
+                    android:startY="196"
+                    android:endX="156"
+                    android:endY="154"
+                    android:type="linear">
+                    <item android:color="#FFD1FF66" android:offset="0.0" />
+                    <item android:color="#FFBCFF5E" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>
